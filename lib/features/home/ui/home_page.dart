@@ -14,6 +14,21 @@ import '../../trips/ui/new_trip_page.dart';
 import '../../trips/ui/trip_detail_page.dart';
 import '../../vehicles/ui/vehicles_page.dart';
 
+/// Converte mapas recebidos do Firestore para
+/// `Map<String, dynamic>`.
+/// Também protege a interface contra dados ausentes ou inesperados.
+Map<String, dynamic> _asStringMap(Object? value) {
+  if (value is Map<String, dynamic>) {
+    return value;
+  }
+
+  if (value is Map) {
+    return value.map((key, value) => MapEntry(key.toString(), value));
+  }
+
+  return <String, dynamic>{};
+}
+
 class HomePage extends ConsumerWidget {
   const HomePage({super.key});
 
@@ -27,27 +42,61 @@ class HomePage extends ConsumerWidget {
     final profileAsync = ref.watch(myProfileProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Log My Travel')),
+      appBar: AppBar(
+        title: const Text('Log My Travel'),
+        actions: [
+          PopupMenuButton<String>(
+            tooltip: 'Opções da conta',
+            icon: const Icon(Icons.more_vert),
+            onSelected: (value) async {
+              if (value != 'logout') return;
+
+              try {
+                await _logout(ref);
+              } catch (e) {
+                if (!context.mounted) return;
+
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Erro ao sair da conta: $e')),
+                );
+              }
+            },
+            itemBuilder: (context) => [
+              const PopupMenuItem<String>(
+                value: 'logout',
+                child: Row(
+                  children: [
+                    Icon(Icons.logout),
+                    SizedBox(width: 12),
+                    Text('Sair'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: profileAsync.when(
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (e, _) => Center(child: Text('Erro profile: $e')),
           data: (snap) {
-            final p = snap.data() as Map<String, dynamic>? ?? {};
+            final p = snap.data() ?? <String, dynamic>{};
+
             final accountType = (p['accountType'] ?? 'individual').toString();
             final role = (p['role'] ?? 'member').toString();
             final companyId = (p['companyId'] ?? '').toString();
 
-            // ✅ ownerType/ownerId (multi-tenant)
-            final uid = snap.id; // docId == uid
-            final ownerType = accountType; // 'individual'|'corporate'
-            final ownerId = (accountType == 'corporate') ? companyId : uid;
+            // Identificação do proprietário das viagens.
+            final uid = snap.id;
+            final ownerType = accountType;
+            final ownerId = accountType == 'corporate' ? companyId : uid;
 
             final tripsRepo = ref.read(tripsRepoProvider);
 
-            Future<void> _goNewTripSafely() async {
-              // ✅ trava antes de navegar
+            Future<void> goNewTripSafely() async {
+              // Verifica novamente se existe viagem aberta antes de navegar.
               final openTripId = await tripsRepo.getOpenTripId(
                 ownerType: ownerType,
                 ownerId: ownerId,
@@ -59,15 +108,18 @@ class HomePage extends ConsumerWidget {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
                     content: Text(
-                      'Já existe uma viagem em andamento. Continue ou finalize.',
+                      'Já existe uma viagem em andamento. '
+                      'Continue ou finalize.',
                     ),
                   ),
                 );
+
                 Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (_) => TripDetailPage(tripId: openTripId),
                   ),
                 );
+
                 return;
               }
 
@@ -81,7 +133,7 @@ class HomePage extends ConsumerWidget {
 
             return ListView(
               children: [
-                // Modo
+                // Modo de utilização.
                 Card(
                   child: ListTile(
                     leading: Icon(
@@ -96,7 +148,8 @@ class HomePage extends ConsumerWidget {
                     ),
                     subtitle: accountType == 'corporate'
                         ? Text(
-                            'companyId: ${companyId.isEmpty ? "-" : companyId}',
+                            'companyId: '
+                            '${companyId.isEmpty ? "-" : companyId}',
                           )
                         : const Text('Suas viagens no seu veículo'),
                   ),
@@ -109,6 +162,7 @@ class HomePage extends ConsumerWidget {
 
                 const SizedBox(height: 12),
 
+                // Usuários da empresa: somente owner.
                 if (accountType == 'corporate' && role == 'owner') ...[
                   const SizedBox(height: 12),
                   Card(
@@ -128,7 +182,7 @@ class HomePage extends ConsumerWidget {
                   ),
                 ],
 
-                //Ajustar a Home: mostrar “Configurações da empresa” só para owner
+                // Configurações da empresa: somente owner.
                 if (accountType == 'corporate' && role == 'owner') ...[
                   const SizedBox(height: 12),
                   Card(
@@ -150,6 +204,7 @@ class HomePage extends ConsumerWidget {
                   ),
                 ],
 
+                // Viagens da empresa: somente owner.
                 if (accountType == 'corporate' && role == 'owner') ...[
                   const SizedBox(height: 12),
                   Card(
@@ -171,7 +226,7 @@ class HomePage extends ConsumerWidget {
                   ),
                 ],
 
-                //Card so owner
+                // Código da empresa: somente owner.
                 if (accountType == 'corporate' && role == 'owner') ...[
                   const SizedBox(height: 12),
                   Card(
@@ -193,7 +248,7 @@ class HomePage extends ConsumerWidget {
                   ),
                 ],
 
-                // ✅ Card inteligente: Nova OU Continuar
+                // Card inteligente: Nova viagem ou Continuar viagem.
                 FutureBuilder(
                   future: tripsRepo.getOpenTrip(
                     ownerType: ownerType,
@@ -225,7 +280,7 @@ class HomePage extends ConsumerWidget {
 
                     final openTrip = snapTrip.data;
 
-                    // Sem viagem aberta: mostra Nova viagem (com trava extra no onTap)
+                    // Sem viagem aberta: permite iniciar uma nova.
                     if (openTrip == null) {
                       return Card(
                         child: ListTile(
@@ -233,13 +288,13 @@ class HomePage extends ConsumerWidget {
                           title: const Text('Nova viagem'),
                           subtitle: const Text('Iniciar uma nova viagem'),
                           trailing: const Icon(Icons.chevron_right),
-                          onTap: _goNewTripSafely,
+                          onTap: goNewTripSafely,
                         ),
                       );
                     }
 
-                    // Tem viagem aberta: continuar + mostra veículo
-                    final vehicle = (openTrip['vehicle'] as Map?) ?? {};
+                    // Existe viagem aberta: mostra veículo.
+                    final vehicle = _asStringMap(openTrip['vehicle']);
                     final model = (vehicle['model'] ?? '').toString();
                     final plate = (vehicle['plate'] ?? '').toString();
                     final tripId = (openTrip['id'] ?? '').toString();
@@ -273,7 +328,7 @@ class HomePage extends ConsumerWidget {
 
                 const SizedBox(height: 12),
 
-                // Veículos
+                // Veículos.
                 Card(
                   child: ListTile(
                     leading: const Icon(Icons.directions_car),
@@ -292,14 +347,15 @@ class HomePage extends ConsumerWidget {
                   ),
                 ),
 
-                //reports card
+                // Relatórios.
                 const SizedBox(height: 12),
                 Card(
                   child: ListTile(
                     leading: const Icon(Icons.analytics),
                     title: const Text('Relatórios'),
                     subtitle: const Text(
-                      'Filtrar por período, status e veículo • Exportar CSV',
+                      'Filtrar por período, status e veículo • '
+                      'Exportar CSV',
                     ),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () {
@@ -317,7 +373,7 @@ class HomePage extends ConsumerWidget {
                 ),
                 const SizedBox(height: 8),
 
-                // ✅ Lista de viagens (abertas e fechadas)
+                // Lista de viagens abertas e fechadas.
                 StreamBuilder(
                   stream: tripsRepo.listTripsForOwner(
                     ownerType: ownerType,
@@ -330,11 +386,13 @@ class HomePage extends ConsumerWidget {
                         style: const TextStyle(color: Colors.red),
                       );
                     }
+
                     if (!snapTrips.hasData) {
                       return const Center(child: CircularProgressIndicator());
                     }
 
                     final docs = snapTrips.data!.docs;
+
                     if (docs.isEmpty) {
                       return const Card(
                         child: ListTile(
@@ -353,7 +411,7 @@ class HomePage extends ConsumerWidget {
                           Card(
                             child: ListTile(
                               leading: Icon(
-                                (d.data()['status'] == 'open')
+                                d.data()['status'] == 'open'
                                     ? Icons.directions_car
                                     : Icons.check_circle,
                               ),
@@ -384,17 +442,21 @@ class HomePage extends ConsumerWidget {
 
   static String _tripTitle(Map<String, dynamic> t) {
     final status = (t['status'] ?? '').toString();
-    final vehicle = (t['vehicle'] as Map?) ?? {};
+    final vehicle = _asStringMap(t['vehicle']);
+
     final model = (vehicle['model'] ?? '').toString().trim();
     final plate = (vehicle['plate'] ?? '').toString().trim();
+
     final v = [model, plate].where((x) => x.isNotEmpty).join(' • ');
     final s = status == 'open' ? 'EM ANDAMENTO' : 'FINALIZADA';
+
     return v.isEmpty ? s : '$s • $v';
   }
 
   static String _tripSubtitle(Map<String, dynamic> t) {
-    // origem
-    final origin = (t['origin'] as Map?) ?? {};
+    // Origem.
+    final origin = _asStringMap(t['origin']);
+
     final country = (origin['country'] ?? '').toString().trim();
     final state = (origin['state'] ?? '').toString().trim();
     final city = (origin['city'] ?? '').toString().trim();
@@ -402,17 +464,26 @@ class HomePage extends ConsumerWidget {
 
     final head = [country, state].where((x) => x.isNotEmpty).join('-');
     final tail = [city, place].where((x) => x.isNotEmpty).join(' • ');
+
     final originStr = [head, tail].where((x) => x.isNotEmpty).join(' • ');
 
-    // km
+    // Quilometragem.
     final startKm = t['startOdometerKm'];
     final endKm = t['endOdometerKm'];
-    final startStr = (startKm == null) ? '' : 'Km ini: $startKm';
-    final endStr = (endKm == null) ? '' : 'Km fim: $endKm';
+
+    final startStr = startKm == null ? '' : 'Km ini: $startKm';
+    final endStr = endKm == null ? '' : 'Km fim: $endKm';
+
     final kmStr = [startStr, endStr].where((x) => x.isNotEmpty).join(' • ');
 
-    if (originStr.isEmpty) return kmStr.isEmpty ? '—' : kmStr;
-    if (kmStr.isEmpty) return originStr;
+    if (originStr.isEmpty) {
+      return kmStr.isEmpty ? '—' : kmStr;
+    }
+
+    if (kmStr.isEmpty) {
+      return originStr;
+    }
+
     return '$originStr\n$kmStr';
   }
 }
