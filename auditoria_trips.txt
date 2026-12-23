@@ -1,0 +1,1317 @@
+﻿
+
+==================================================
+ARQUIVO: .\lib\features\trips\data\trips_repo.dart
+==================================================
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+
+class TripsRepo {
+  TripsRepo({required FirebaseFirestore firestore, required FirebaseAuth auth})
+    : _fs = firestore,
+      _auth = auth;
+
+  final FirebaseFirestore _fs;
+  final FirebaseAuth _auth;
+
+  /// Retorna o ID da viagem aberta (status == 'open') para o owner.
+  /// Usado para bloquear mÃºltiplas viagens.
+  Future<String?> getOpenTripId({
+    required String ownerType,
+    required String ownerId,
+  }) async {
+    final q = await _fs
+        .collection('trips')
+        .where('ownerType', isEqualTo: ownerType)
+        .where('ownerId', isEqualTo: ownerId)
+        .where('status', isEqualTo: 'open')
+        .limit(1)
+        .get();
+
+    if (q.docs.isEmpty) return null;
+    return q.docs.first.id;
+  }
+
+  /// âœ… C2: traz dados da viagem aberta (para mostrar veÃ­culo na Home)
+  Future<Map<String, dynamic>?> getOpenTrip({
+    required String ownerType,
+    required String ownerId,
+  }) async {
+    final q = await _fs
+        .collection('trips')
+        .where('ownerType', isEqualTo: ownerType)
+        .where('ownerId', isEqualTo: ownerId)
+        .where('status', isEqualTo: 'open')
+        .limit(1)
+        .get();
+
+    if (q.docs.isEmpty) return null;
+
+    final doc = q.docs.first;
+    final data = doc.data();
+    return <String, dynamic>{'id': doc.id, ...data};
+  }
+
+  Future<String> startTrip({
+    required Map<String, dynamic> owner, // {ownerType, ownerId}
+    required int startOdometerKm,
+    required Timestamp startAt, // operacional (editÃ¡vel quando permitido)
+    required Map<String, dynamic> origin,
+    required Map<String, dynamic> vehicle,
+  }) async {
+    final user = _auth.currentUser;
+    if (user == null) throw Exception('UsuÃ¡rio nÃ£o autenticado');
+
+    final tripRef = _fs.collection('trips').doc();
+
+    await tripRef.set({
+      'ownerType': owner['ownerType'],
+      'ownerId': owner['ownerId'],
+      'createdByUid': user.uid,
+      'status': 'open',
+
+      // Auditoria servidor
+      'startAtServer': FieldValue.serverTimestamp(),
+      'endAtServer': null,
+
+      // Operacional
+      'startAt': startAt,
+      'endAt': null,
+
+      'startOdometerKm': startOdometerKm,
+      'endOdometerKm': null,
+
+      'origin': origin,
+      'endLocation': null,
+      'vehicle': vehicle,
+    });
+
+    return tripRef.id;
+  }
+
+  Future<void> addStop({
+    required String tripId,
+    required Map<String, String> location,
+    String? note,
+  }) async {
+    final stopRef = _fs
+        .collection('trips')
+        .doc(tripId)
+        .collection('stops')
+        .doc();
+
+    await stopRef.set({
+      'at': FieldValue.serverTimestamp(),
+      'location': location,
+      'note': note,
+    });
+  }
+
+  Future<void> closeTrip({
+    required String tripId,
+    required int endOdometerKm,
+    required Map<String, String> endLocation,
+    required Timestamp endAt, // operacional (editÃ¡vel quando permitido)
+  }) async {
+    final tripRef = _fs.collection('trips').doc(tripId);
+    await tripRef.update({
+      'status': 'closed',
+      'endAtServer': FieldValue.serverTimestamp(),
+      'endAt': endAt,
+      'endOdometerKm': endOdometerKm,
+      'endLocation': endLocation,
+    });
+  }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>> listTripsForOwner({
+    required String ownerType,
+    required String ownerId,
+  }) {
+    return _fs
+        .collection('trips')
+        .where('ownerType', isEqualTo: ownerType)
+        .where('ownerId', isEqualTo: ownerId)
+        .orderBy('startAt', descending: true)
+        .snapshots();
+  }
+
+  /// âœ… C3: consulta por perÃ­odo (e opcional status) para relatÃ³rios
+  ///
+  /// Dica: para Firestore, isso pode exigir Ã­ndice composto:
+  /// ownerType + ownerId + startAt (orderBy) + status (se usado)
+  Future<List<Map<String, dynamic>>> queryTripsForOwner({
+    required String ownerType,
+    required String ownerId,
+    required DateTime startDate,
+    required DateTime endDate,
+    String status = 'all', // 'all'|'open'|'closed'
+  }) async {
+    final start = DateTime(
+      startDate.year,
+      startDate.month,
+      startDate.day,
+      0,
+      0,
+    );
+    final end = DateTime(
+      endDate.year,
+      endDate.month,
+      endDate.day,
+      23,
+      59,
+      59,
+      999,
+    );
+
+    Query<Map<String, dynamic>> q = _fs
+        .collection('trips')
+        .where('ownerType', isEqualTo: ownerType)
+        .where('ownerId', isEqualTo: ownerId)
+        .where('startAt', isGreaterThanOrEqualTo: Timestamp.fromDate(start))
+        .where('startAt', isLessThanOrEqualTo: Timestamp.fromDate(end))
+        .orderBy('startAt', descending: true);
+
+    if (status != 'all') {
+      q = q.where('status', isEqualTo: status);
+    }
+
+    final snap = await q.get();
+
+    return snap.docs
+        .map((d) => <String, dynamic>{'id': d.id, ...d.data()})
+        .toList();
+  }
+}
+
+
+==================================================
+ARQUIVO: .\lib\features\trips\data\trips_providers.dart
+==================================================
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/firebase/firestore_providers.dart';
+import '../../auth/data/auth_providers.dart';
+import 'trips_repo.dart';
+
+final tripsRepoProvider = Provider<TripsRepo>((ref) {
+  final fs = ref.watch(firestoreProvider);
+  final auth = ref.watch(firebaseAuthProvider);
+  return TripsRepo(firestore: fs, auth: auth);
+});
+
+
+==================================================
+ARQUIVO: .\lib\features\trips\ui\new_trip_page.dart
+==================================================
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../companies/data/company_settings_provider.dart';
+import '../../profile/data/profile_repo_provider.dart';
+import '../../vehicles/data/vehicles_providers.dart';
+import '../../vehicles/ui/vehicles_page.dart';
+import '../data/trips_providers.dart';
+import 'trip_detail_page.dart';
+
+class NewTripPage extends ConsumerStatefulWidget {
+  const NewTripPage({
+    super.key,
+    required this.ownerType,
+    required this.ownerId,
+  });
+
+  final String ownerType;
+  final String ownerId;
+
+  @override
+  ConsumerState<NewTripPage> createState() => _NewTripPageState();
+}
+
+class _NewTripPageState extends ConsumerState<NewTripPage> {
+  final _startKmCtrl = TextEditingController();
+
+  // Origem
+  final _countryCtrl = TextEditingController(text: 'BR');
+  final _stateCtrl = TextEditingController(text: 'CE');
+  final _cityCtrl = TextEditingController();
+  final _placeCtrl = TextEditingController(text: 'SaÃ­da');
+
+  DateTime _startDateTime = DateTime.now();
+
+  bool _loading = false;
+  String? _err;
+
+  // VeÃ­culo selecionado
+  String? _selectedVehicleId;
+  Map<String, dynamic>? _selectedVehicleData;
+
+  @override
+  void dispose() {
+    _startKmCtrl.dispose();
+    _countryCtrl.dispose();
+    _stateCtrl.dispose();
+    _cityCtrl.dispose();
+    _placeCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickStartDateTime() async {
+    final date = await showDatePicker(
+      context: context,
+      initialDate: _startDateTime,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+    );
+    if (date == null) return;
+
+    if (!mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_startDateTime),
+    );
+    if (time == null) return;
+
+    setState(() {
+      _startDateTime = DateTime(
+        date.year,
+        date.month,
+        date.day,
+        time.hour,
+        time.minute,
+      );
+    });
+  }
+
+  String _fmtDt(DateTime dt) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(dt.day)}/${two(dt.month)}/${dt.year} ${two(dt.hour)}:${two(dt.minute)}';
+  }
+
+  Future<void> _startTrip({
+    required bool canEditDt,
+    required String accountType,
+    required String companyId,
+  }) async {
+    setState(() {
+      _loading = true;
+      _err = null;
+    });
+
+    try {
+      final repo = ref.read(tripsRepoProvider);
+
+      // Regra: apenas 1 viagem aberta
+      final openTripId = await repo.getOpenTripId(
+        ownerType: widget.ownerType,
+        ownerId: widget.ownerId,
+      );
+
+      if (!mounted) return;
+
+      if (openTripId != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'JÃ¡ existe uma viagem em andamento. Continue ou finalize.',
+            ),
+          ),
+        );
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => TripDetailPage(tripId: openTripId)),
+        );
+        return;
+      }
+
+      final startKm = int.tryParse(_startKmCtrl.text.trim());
+      if (startKm == null) throw Exception('Informe km inicial (nÃºmero).');
+      if (_cityCtrl.text.trim().isEmpty) {
+        throw Exception('Informe a cidade de origem.');
+      }
+      // VeÃ­culo obrigatÃ³rio
+      if (_selectedVehicleId == null || _selectedVehicleData == null) {
+        throw Exception('Selecione um veÃ­culo.');
+      }
+      final v = _selectedVehicleData!;
+      final vModel = (v['model'] ?? '').toString().trim();
+      final vPlate = (v['plate'] ?? '').toString().trim();
+
+      if (vModel.isEmpty || vPlate.isEmpty) {
+        throw Exception('VeÃ­culo invÃ¡lido (modelo/placa). Cadastre novamente.');
+      }
+
+      final startAt = Timestamp.fromDate(
+        canEditDt ? _startDateTime : DateTime.now(),
+      );
+
+      final tripId = await repo.startTrip(
+        owner: {'ownerType': widget.ownerType, 'ownerId': widget.ownerId},
+        startOdometerKm: startKm,
+        startAt: startAt,
+        origin: <String, dynamic>{
+          'country': _countryCtrl.text.trim().toUpperCase(),
+          'state': _stateCtrl.text.trim().toUpperCase(),
+          'city': _cityCtrl.text.trim(),
+          'place': _placeCtrl.text.trim(),
+        },
+
+        vehicle: <String, dynamic>{
+          'id': _selectedVehicleId!, // âœ… garantido antes por validaÃ§Ã£o
+          'model': vModel,
+          'plate': vPlate,
+          'scope': accountType == 'corporate' ? 'company' : 'user',
+          'companyId': accountType == 'corporate' ? companyId : null,
+        },
+        // vehicle: {
+        //   'id': _selectedVehicleId,
+        //   'model': vModel,
+        //   'plate': vPlate,
+        //   // Ãºtil p/ painel futuramente:
+        //   'scope': accountType == 'corporate' ? 'company' : 'user',
+        //   'companyId': accountType == 'corporate' ? companyId : null,
+        // },
+      );
+
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => TripDetailPage(tripId: tripId)),
+      );
+    } catch (e) {
+      setState(() => _err = 'Erro: $e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final err = _err;
+
+    // Perfil (pra saber individual/corporate e companyId)
+    final profileAsync = ref.watch(myProfileProvider);
+    final canEditAsync = ref.watch(canEditTripDateTimeProvider);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Nova viagem'),
+        actions: [
+          IconButton(
+            tooltip: 'VeÃ­culos',
+            onPressed: () {
+              Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const VehiclesPage()));
+            },
+            icon: const Icon(Icons.directions_car),
+          ),
+        ],
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: profileAsync.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (e, _) => Center(child: Text('Erro profile: $e')),
+          data: (snap) {
+            final p = snap.data() ?? <String, dynamic>{};
+            final accountType = (p['accountType'] ?? 'individual').toString();
+            final companyId = (p['companyId'] ?? '').toString();
+
+            final vehiclesStream = ref
+                .read(vehiclesRepoProvider)
+                .listVehicles(accountType: accountType, companyId: companyId);
+
+            return ListView(
+              children: [
+                const Text(
+                  'VeÃ­culo (obrigatÃ³rio)',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+
+                StreamBuilder(
+                  stream: vehiclesStream,
+                  builder: (context, s) {
+                    if (!s.hasData) return const LinearProgressIndicator();
+
+                    final docs = s.data!.docs;
+
+                    if (docs.isEmpty) {
+                      return Card(
+                        child: ListTile(
+                          leading: const Icon(Icons.warning_amber),
+                          title: const Text('Nenhum veÃ­culo cadastrado'),
+                          subtitle: const Text(
+                            'Cadastre um veÃ­culo para iniciar uma viagem.',
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const VehiclesPage(),
+                              ),
+                            );
+                          },
+                        ),
+                      );
+                    }
+
+                    // Se ainda nÃ£o tem selecionado, seleciona o primeiro (UX boa)
+                    if (_selectedVehicleId == null) {
+                      _selectedVehicleId = docs.first.id;
+                      _selectedVehicleData = docs.first.data();
+                    }
+
+                    return DropdownButtonFormField<String>(
+                      initialValue: _selectedVehicleId,
+                      items: [
+                        for (final d in docs)
+                          DropdownMenuItem(
+                            value: d.id,
+                            child: Text(
+                              '${(d.data()['model'] ?? '')} â€¢ ${(d.data()['plate'] ?? '')}',
+                            ),
+                          ),
+                      ],
+                      onChanged: _loading
+                          ? null
+                          : (id) {
+                              final doc = docs.firstWhere((x) => x.id == id);
+                              setState(() {
+                                _selectedVehicleId = id;
+                                _selectedVehicleData = doc.data();
+                              });
+                            },
+                      decoration: const InputDecoration(
+                        labelText: 'Selecione o veÃ­culo',
+                        border: OutlineInputBorder(),
+                      ),
+                    );
+                  },
+                ),
+
+                const SizedBox(height: 16),
+                const Text(
+                  'Origem',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _countryCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'PaÃ­s (ISO)',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _stateCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Estado/UF',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _cityCtrl,
+                  decoration: const InputDecoration(labelText: 'Cidade'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _placeCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Local (ex: Empresa/Casa)',
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+                const Text(
+                  'OdÃ´metro',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _startKmCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Km inicial'),
+                ),
+
+                const SizedBox(height: 16),
+                const Text(
+                  'Data/Hora de saÃ­da',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+
+                canEditAsync.when(
+                  loading: () => const Text('Carregando permissÃµes...'),
+                  error: (e, _) => Text('Erro permissÃµes: $e'),
+                  data: (canEdit) {
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(_fmtDt(_startDateTime)),
+                      subtitle: Text(
+                        canEdit
+                            ? 'EditÃ¡vel (conforme plano)'
+                            : 'Travado pela empresa (serÃ¡ usado horÃ¡rio automÃ¡tico)',
+                      ),
+                      trailing: IconButton(
+                        onPressed: (canEdit && !_loading)
+                            ? _pickStartDateTime
+                            : null,
+                        icon: const Icon(Icons.edit_calendar),
+                      ),
+                    );
+                  },
+                ),
+
+                const SizedBox(height: 16),
+                if (err != null) ...[
+                  Text(err, style: const TextStyle(color: Colors.red)),
+                  const SizedBox(height: 12),
+                ],
+
+                canEditAsync.when(
+                  loading: () => ElevatedButton(
+                    onPressed: null,
+                    child: const Text('Aguarde...'),
+                  ),
+                  error: (_, _) => ElevatedButton(
+                    onPressed: _loading
+                        ? null
+                        : () => _startTrip(
+                            canEditDt: true,
+                            accountType: accountType,
+                            companyId: companyId,
+                          ),
+                    child: Text(_loading ? 'Validando...' : 'Iniciar viagem'),
+                  ),
+                  data: (canEdit) => ElevatedButton(
+                    onPressed: _loading
+                        ? null
+                        : () => _startTrip(
+                            canEditDt: canEdit,
+                            accountType: accountType,
+                            companyId: companyId,
+                          ),
+                    child: Text(_loading ? 'Validando...' : 'Iniciar viagem'),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+
+==================================================
+ARQUIVO: .\lib\features\trips\ui\trip_detail_page.dart
+==================================================
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/utils/formatters.dart';
+import '../../companies/data/company_settings_provider.dart';
+import '../data/trips_providers.dart';
+
+class TripDetailPage extends ConsumerStatefulWidget {
+  const TripDetailPage({super.key, required this.tripId});
+  final String tripId;
+
+  @override
+  ConsumerState<TripDetailPage> createState() => _TripDetailPageState();
+}
+
+class _TripDetailPageState extends ConsumerState<TripDetailPage> {
+  bool _closingTrip = false; // evita clique duplo no finalizar
+
+  Stream<DocumentSnapshot<Map<String, dynamic>>> _tripStream() {
+    return FirebaseFirestore.instance
+        .collection('trips')
+        .doc(widget.tripId)
+        .snapshots();
+  }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>> _stopsStreamAsc() {
+    return FirebaseFirestore.instance
+        .collection('trips')
+        .doc(widget.tripId)
+        .collection('stops')
+        .orderBy('at', descending: false)
+        .snapshots();
+  }
+
+  Future<void> _openAddStopSheet() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final countryCtrl = TextEditingController(text: 'BR');
+    final stateCtrl = TextEditingController(text: 'CE');
+    final cityCtrl = TextEditingController();
+    final placeCtrl = TextEditingController();
+    final noteCtrl = TextEditingController();
+
+    bool loading = false;
+    String? err;
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setStateSheet) {
+            Future<void> save() async {
+              if (cityCtrl.text.trim().isEmpty) {
+                setStateSheet(() => err = 'Informe a cidade.');
+                return;
+              }
+
+              setStateSheet(() {
+                loading = true;
+                err = null;
+              });
+
+              try {
+                await ref
+                    .read(tripsRepoProvider)
+                    .addStop(
+                      tripId: widget.tripId,
+                      location: {
+                        'country': countryCtrl.text.trim().toUpperCase(),
+                        'state': stateCtrl.text.trim().toUpperCase(),
+                        'city': cityCtrl.text.trim(),
+                        'place': placeCtrl.text.trim(),
+                      },
+                      note: noteCtrl.text.trim().isEmpty
+                          ? null
+                          : noteCtrl.text.trim(),
+                    );
+
+                // O contexto do modal precisa continuar vÃ¡lido.
+                if (!ctx.mounted) return;
+
+                Navigator.of(ctx).pop();
+
+                // O contexto da pÃ¡gina tambÃ©m precisa continuar vÃ¡lido.
+                if (!mounted) return;
+
+                messenger.showSnackBar(
+                  const SnackBar(content: Text('Parada adicionada âœ…')),
+                );
+              } catch (e) {
+                if (!ctx.mounted) return;
+
+                setStateSheet(() {
+                  loading = false;
+                  err = 'Erro ao salvar: $e';
+                });
+              }
+            }
+
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 16,
+                right: 16,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+                top: 8,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Adicionar parada',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: countryCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'PaÃ­s (ISO)',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: stateCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'UF/Estado',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: cityCtrl,
+                    decoration: const InputDecoration(labelText: 'Cidade'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: placeCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Local (ex: Hospital X)',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: noteCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'ObservaÃ§Ã£o (opcional)',
+                    ),
+                  ),
+                  if (err != null) ...[
+                    const SizedBox(height: 8),
+                    Text(err!, style: const TextStyle(color: Colors.red)),
+                  ],
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: loading ? null : save,
+                      icon: const Icon(Icons.add_location_alt),
+                      label: Text(loading ? 'Salvando...' : 'Salvar parada'),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    countryCtrl.dispose();
+    stateCtrl.dispose();
+    cityCtrl.dispose();
+    placeCtrl.dispose();
+    noteCtrl.dispose();
+  }
+
+  String _fmtDt(DateTime dt) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(dt.day)}/${two(dt.month)}/${dt.year} ${two(dt.hour)}:${two(dt.minute)}';
+  }
+
+  Future<DateTime?> _pickDateTime(DateTime initial) async {
+    final date = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+    );
+
+    if (!mounted || date == null) return null;
+
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(initial),
+    );
+
+    if (!mounted || time == null) return null;
+
+    return DateTime(date.year, date.month, date.day, time.hour, time.minute);
+  }
+
+  Future<void> _closeTripDialog({
+    required Map<String, dynamic> origin,
+    required bool canEditDt,
+    required int startOdometerKm,
+  }) async {
+    if (_closingTrip) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final endKmCtrl = TextEditingController();
+
+    final endCountryCtrl = TextEditingController(
+      text: (origin['country'] ?? 'BR').toString(),
+    );
+    final endStateCtrl = TextEditingController(
+      text: (origin['state'] ?? 'CE').toString(),
+    );
+    final endCityCtrl = TextEditingController(
+      text: (origin['city'] ?? '').toString(),
+    );
+    final endPlaceCtrl = TextEditingController(
+      text: (origin['place'] ?? '').toString(),
+    );
+
+    DateTime endDateTime = DateTime.now();
+    bool loading = false;
+    String? err;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            Future<void> finish() async {
+              if (_closingTrip) return;
+
+              final endKm = int.tryParse(endKmCtrl.text.trim());
+              if (endKm == null) {
+                setDialogState(() => err = 'Informe o km final (nÃºmero).');
+                return;
+              }
+              if (endKm < startOdometerKm) {
+                setDialogState(
+                  () => err =
+                      'Km final nÃ£o pode ser menor que Km inicial ($startOdometerKm).',
+                );
+                return;
+              }
+              if (endCityCtrl.text.trim().isEmpty) {
+                setDialogState(() => err = 'Informe a cidade final.');
+                return;
+              }
+
+              setDialogState(() {
+                loading = true;
+                err = null;
+              });
+
+              try {
+                _closingTrip = true;
+
+                if (!ctx.mounted) return;
+
+                // Fecha apenas o diÃ¡logo de finalizaÃ§Ã£o.
+                Navigator.of(ctx).pop();
+
+                if (!mounted) return;
+
+                messenger.showSnackBar(
+                  const SnackBar(content: Text('Viagem finalizada âœ…')),
+                );
+
+                // Retorna para a tela anterior.
+                Navigator.of(context).maybePop();
+              } catch (e) {
+                if (!ctx.mounted) return;
+
+                _closingTrip = false;
+
+                setDialogState(() {
+                  loading = false;
+                  err = 'Erro: $e';
+                });
+              }
+            }
+
+            return AlertDialog(
+              title: const Text('Finalizar viagem'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      controller: endKmCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'Km final'),
+                    ),
+                    const SizedBox(height: 12),
+
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Data/Hora de entrega',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(_fmtDt(endDateTime)),
+                      subtitle: Text(
+                        canEditDt
+                            ? 'EditÃ¡vel (conforme plano)'
+                            : 'Travado pela empresa (horÃ¡rio automÃ¡tico)',
+                      ),
+                      trailing: IconButton(
+                        onPressed: (canEditDt && !loading)
+                            ? () async {
+                                final picked = await _pickDateTime(endDateTime);
+
+                                if (!ctx.mounted || picked == null) return;
+
+                                setDialogState(() => endDateTime = picked);
+                              }
+                            : null,
+                        icon: const Icon(Icons.edit_calendar),
+                      ),
+                    ),
+
+                    const SizedBox(height: 8),
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Destino final',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: endCountryCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'PaÃ­s (ISO)',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: endStateCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'UF/Estado',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: endCityCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Cidade final',
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: endPlaceCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Local de entrega (opcional)',
+                      ),
+                    ),
+
+                    if (err != null) ...[
+                      const SizedBox(height: 10),
+                      Text(err!, style: const TextStyle(color: Colors.red)),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: loading ? null : () => Navigator.of(ctx).pop(),
+                  child: const Text('Cancelar'),
+                ),
+                ElevatedButton(
+                  onPressed: loading ? null : finish,
+                  child: Text(loading ? 'Finalizando...' : 'Finalizar'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    endKmCtrl.dispose();
+    endCountryCtrl.dispose();
+    endStateCtrl.dispose();
+    endCityCtrl.dispose();
+    endPlaceCtrl.dispose();
+  }
+
+  Widget _timelineNode({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    String? rightTop,
+    String? rightBottom,
+    bool highlight = false,
+  }) {
+    return Card(
+      elevation: highlight ? 2 : 1,
+      child: ListTile(
+        leading: CircleAvatar(child: Icon(icon)),
+        title: Text(
+          title,
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            color: highlight ? Colors.black : null,
+          ),
+        ),
+        subtitle: Text(subtitle),
+        trailing: (rightTop == null && rightBottom == null)
+            ? null
+            : Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (rightTop != null)
+                    Text(
+                      rightTop,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  if (rightBottom != null) Text(rightBottom),
+                ],
+              ),
+      ),
+    );
+  }
+
+  String _fmtLoc(Map<String, dynamic> loc) {
+    final c = Fmt.cleanStr(loc['country']);
+    final s = Fmt.cleanStr(loc['state']);
+    final city = Fmt.cleanStr(loc['city']);
+    final place = Fmt.cleanStr(loc['place']);
+    final head = '${c.isEmpty ? '' : '$c-'}$s'.trim();
+    final tail = [city, place].where((x) => x.trim().isNotEmpty).join(' â€¢ ');
+    if (head.isEmpty) return tail.isEmpty ? 'â€”' : tail;
+    if (tail.isEmpty) return head;
+    return '$head â€¢ $tail';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final canEditAsync = ref.watch(canEditTripDateTimeProvider);
+
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _tripStream(),
+      builder: (context, tripSnap) {
+        // âœ… trata erro do stream
+        if (tripSnap.hasError) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Viagem')),
+            body: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                'Erro ao carregar trip: ${tripSnap.error}',
+                style: const TextStyle(color: Colors.red),
+              ),
+            ),
+          );
+        }
+
+        if (!tripSnap.hasData) {
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+
+        final trip = tripSnap.data!.data();
+        if (trip == null) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Viagem')),
+            body: const Center(child: Text('Trip nÃ£o encontrada.')),
+          );
+        }
+
+        final status = Fmt.cleanStr(trip['status']);
+        final isOpen = status == 'open';
+
+        final startKm = trip['startOdometerKm'];
+        final endKm = trip['endOdometerKm'];
+        final totalKm = Fmt.totalKm(startKm, endKm);
+
+        // âœ… Operacional
+        final startAt = trip['startAt'];
+        final endAt = trip['endAt'];
+
+        final origin = (trip['origin'] as Map<String, dynamic>?) ?? {};
+        final endLoc = (trip['endLocation'] as Map<String, dynamic>?) ?? {};
+
+        final vehicle = (trip['vehicle'] as Map<String, dynamic>?) ?? {};
+        final vModel = Fmt.cleanStr(vehicle['model']);
+        final vPlate = Fmt.cleanStr(vehicle['plate']);
+        final vehicleStr = [
+          vModel,
+          vPlate,
+        ].where((x) => x.isNotEmpty).join(' â€¢ ');
+        final vehicleLabel = vehicleStr.isEmpty
+            ? 'VeÃ­culo nÃ£o informado'
+            : vehicleStr;
+
+        return Scaffold(
+          appBar: AppBar(title: Text('Trip ${widget.tripId.substring(0, 6)}')),
+          floatingActionButton: isOpen
+              ? FloatingActionButton.extended(
+                  onPressed: _openAddStopSheet,
+                  icon: const Icon(Icons.add_location_alt),
+                  label: const Text('Adicionar parada'),
+                )
+              : null,
+          body: ListView(
+            padding: const EdgeInsets.all(12),
+            children: [
+              // âœ… Topo claro com status + veÃ­culo
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      Chip(
+                        label: Text(isOpen ? 'EM ANDAMENTO' : 'FINALIZADA'),
+                        avatar: Icon(
+                          isOpen ? Icons.directions_car : Icons.check_circle,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'ðŸš— $vehicleLabel',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // âœ… Mini resumo quando em andamento
+              if (isOpen) ...[
+                const SizedBox(height: 8),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.info_outline),
+                    title: const Text('Resumo rÃ¡pido'),
+                    subtitle: Text(
+                      'SaÃ­da: ${Fmt.dateTimeFromTimestamp(startAt)}\n'
+                      'Km inicial: ${Fmt.km(startKm)}',
+                    ),
+                  ),
+                ),
+              ],
+
+              const SizedBox(height: 12),
+
+              _timelineNode(
+                icon: Icons.play_circle,
+                title: 'SaÃ­da',
+                subtitle: _fmtLoc(origin),
+                rightTop: 'Km ${Fmt.km(startKm)}',
+                rightBottom: Fmt.dateTimeFromTimestamp(startAt),
+                highlight: true,
+              ),
+
+              const SizedBox(height: 8),
+              const Text(
+                'Paradas',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+
+              StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                stream: _stopsStreamAsc(),
+                builder: (context, stopsSnap) {
+                  if (stopsSnap.hasError) {
+                    return Text(
+                      'Erro ao carregar paradas: ${stopsSnap.error}',
+                      style: const TextStyle(color: Colors.red),
+                    );
+                  }
+                  if (!stopsSnap.hasData) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final stops = stopsSnap.data!.docs;
+                  if (stops.isEmpty) return const Text('Nenhuma parada ainda.');
+
+                  return Column(
+                    children: [
+                      for (final d in stops)
+                        Builder(
+                          builder: (_) {
+                            final s = d.data();
+                            final loc =
+                                (s['location'] as Map<String, dynamic>?) ?? {};
+                            final note = Fmt.cleanStr(s['note']);
+                            final at = s['at'];
+
+                            final subtitle = [
+                              _fmtLoc(loc),
+                              if (note.isNotEmpty) 'Obs: $note',
+                            ].join('\n');
+
+                            return _timelineNode(
+                              icon: Icons.flag,
+                              title: 'Parada',
+                              subtitle: subtitle,
+                              rightBottom: Fmt.dateTimeFromTimestamp(at),
+                            );
+                          },
+                        ),
+                    ],
+                  );
+                },
+              ),
+
+              const SizedBox(height: 12),
+
+              if (!isOpen) ...[
+                _timelineNode(
+                  icon: Icons.stop_circle,
+                  title: 'Entrega (fim da viagem)',
+                  subtitle: _fmtLoc(endLoc),
+                  rightTop: 'Km ${Fmt.km(endKm)}',
+                  rightBottom: Fmt.dateTimeFromTimestamp(endAt),
+                  highlight: true,
+                ),
+                const SizedBox(height: 12),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.summarize),
+                    title: const Text(
+                      'Resumo',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    subtitle: Text(
+                      'Total rodado: $totalKm km\nVeÃ­culo: $vehicleLabel',
+                    ),
+                  ),
+                ),
+              ] else ...[
+                const Divider(),
+                const SizedBox(height: 8),
+                canEditAsync.when(
+                  loading: () =>
+                      const Center(child: CircularProgressIndicator()),
+                  error: (e, _) => Text('Erro permissÃµes: $e'),
+                  data: (canEdit) => SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: _closingTrip
+                          ? null
+                          : () => _closeTripDialog(
+                              origin: origin,
+                              canEditDt: canEdit,
+                              startOdometerKm: (startKm is int)
+                                  ? startKm
+                                  : int.tryParse('$startKm') ?? 0,
+                            ),
+                      icon: const Icon(Icons.flag_circle),
+                      label: const Text(
+                        'Finalizar viagem (entrega do veÃ­culo)',
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Regra: sÃ³ finalize quando o veÃ­culo for entregue no destino final.',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ],
+
+              const SizedBox(height: 90),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
