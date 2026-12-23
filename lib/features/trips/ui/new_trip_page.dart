@@ -120,9 +120,9 @@ class _NewTripPageState extends ConsumerState<NewTripPage> {
 
       final startKm = int.tryParse(_startKmCtrl.text.trim());
       if (startKm == null) throw Exception('Informe km inicial (número).');
-      if (_cityCtrl.text.trim().isEmpty)
+      if (_cityCtrl.text.trim().isEmpty) {
         throw Exception('Informe a cidade de origem.');
-
+      }
       // Veículo obrigatório
       if (_selectedVehicleId == null || _selectedVehicleData == null) {
         throw Exception('Selecione um veículo.');
@@ -207,7 +207,7 @@ class _NewTripPageState extends ConsumerState<NewTripPage> {
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (e, _) => Center(child: Text('Erro profile: $e')),
           data: (snap) {
-            final p = snap.data() as Map<String, dynamic>? ?? {};
+            final p = snap.data() ?? <String, dynamic>{};
             final accountType = (p['accountType'] ?? 'individual').toString();
             final companyId = (p['companyId'] ?? '').toString();
 
@@ -257,7 +257,7 @@ class _NewTripPageState extends ConsumerState<NewTripPage> {
                     }
 
                     return DropdownButtonFormField<String>(
-                      value: _selectedVehicleId,
+                      initialValue: _selectedVehicleId,
                       items: [
                         for (final d in docs)
                           DropdownMenuItem(
@@ -376,7 +376,7 @@ class _NewTripPageState extends ConsumerState<NewTripPage> {
                     onPressed: null,
                     child: const Text('Aguarde...'),
                   ),
-                  error: (_, __) => ElevatedButton(
+                  error: (_, _) => ElevatedButton(
                     onPressed: _loading
                         ? null
                         : () => _startTrip(

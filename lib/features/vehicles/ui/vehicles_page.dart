@@ -43,7 +43,7 @@ class _VehiclesPageState extends ConsumerState<VehiclesPage> {
                       model: modelCtrl.text,
                       plate: plateCtrl.text,
                     );
-                if (!mounted) return;
+                if (!ctx.mounted) return;
                 Navigator.of(ctx).pop();
               } catch (e) {
                 setDialog(() {
@@ -107,7 +107,7 @@ class _VehiclesPageState extends ConsumerState<VehiclesPage> {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('Erro profile: $e')),
         data: (snap) {
-          final data = snap.data() as Map<String, dynamic>? ?? {};
+          final data = snap.data() ?? <String, dynamic>{};
           final accountType = (data['accountType'] ?? 'individual').toString();
           final companyId = (data['companyId'] ?? '').toString();
           final role = (data['role'] ?? 'member').toString();
@@ -217,9 +217,9 @@ class _VehiclesPageState extends ConsumerState<VehiclesPage> {
       ),
       floatingActionButton: profileAsync.when(
         loading: () => null,
-        error: (_, __) => null,
+        error: (_, _) => null,
         data: (snap) {
-          final data = snap.data() as Map<String, dynamic>? ?? {};
+          final data = snap.data() ?? <String, dynamic>{};
           final accountType = (data['accountType'] ?? 'individual').toString();
           final companyId = (data['companyId'] ?? '').toString();
           final role = (data['role'] ?? 'member').toString();

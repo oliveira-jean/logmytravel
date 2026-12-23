@@ -98,9 +98,9 @@ class CompanyCodesRepo {
     final companyId = (data['companyId'] ?? '').toString();
     final companyName = (data['companyName'] ?? '').toString();
 
-    if (companyId.isEmpty)
+    if (companyId.isEmpty) {
       throw Exception('Código malformado (sem companyId).');
-
+    }
     final email = user.email ?? '';
 
     await _fs.collection('users').doc(user.uid).set({

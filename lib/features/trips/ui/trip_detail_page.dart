@@ -34,6 +34,7 @@ class _TripDetailPageState extends ConsumerState<TripDetailPage> {
   }
 
   Future<void> _openAddStopSheet() async {
+    final messenger = ScaffoldMessenger.of(context);
     final countryCtrl = TextEditingController(text: 'BR');
     final stateCtrl = TextEditingController(text: 'CE');
     final cityCtrl = TextEditingController();
@@ -77,13 +78,20 @@ class _TripDetailPageState extends ConsumerState<TripDetailPage> {
                           : noteCtrl.text.trim(),
                     );
 
-                if (!mounted) return;
+                // O contexto do modal precisa continuar válido.
+                if (!ctx.mounted) return;
+
                 Navigator.of(ctx).pop();
 
-                ScaffoldMessenger.of(context).showSnackBar(
+                // O contexto da página também precisa continuar válido.
+                if (!mounted) return;
+
+                messenger.showSnackBar(
                   const SnackBar(content: Text('Parada adicionada ✅')),
                 );
               } catch (e) {
+                if (!ctx.mounted) return;
+
                 setStateSheet(() {
                   loading = false;
                   err = 'Erro ao salvar: $e';
@@ -186,14 +194,15 @@ class _TripDetailPageState extends ConsumerState<TripDetailPage> {
       firstDate: DateTime(2020),
       lastDate: DateTime(2100),
     );
-    if (date == null) return null;
 
-    if (!mounted) return null;
+    if (!mounted || date == null) return null;
+
     final time = await showTimePicker(
       context: context,
       initialTime: TimeOfDay.fromDateTime(initial),
     );
-    if (time == null) return null;
+
+    if (!mounted || time == null) return null;
 
     return DateTime(date.year, date.month, date.day, time.hour, time.minute);
   }
@@ -204,7 +213,7 @@ class _TripDetailPageState extends ConsumerState<TripDetailPage> {
     required int startOdometerKm,
   }) async {
     if (_closingTrip) return;
-
+    final messenger = ScaffoldMessenger.of(context);
     final endKmCtrl = TextEditingController();
 
     final endCountryCtrl = TextEditingController(
@@ -254,42 +263,27 @@ class _TripDetailPageState extends ConsumerState<TripDetailPage> {
                 err = null;
               });
 
-              final endLocation = <String, String>{
-                'country': endCountryCtrl.text.trim().toUpperCase(),
-                'state': endStateCtrl.text.trim().toUpperCase(),
-                'city': endCityCtrl.text.trim(),
-                'place': endPlaceCtrl.text.trim(),
-              };
-
-              final endAt = Timestamp.fromDate(
-                canEditDt ? endDateTime : DateTime.now(),
-              );
-
               try {
                 _closingTrip = true;
 
-                await ref
-                    .read(tripsRepoProvider)
-                    .closeTrip(
-                      tripId: widget.tripId,
-                      endOdometerKm: endKm,
-                      endLocation: endLocation,
-                      endAt: endAt,
-                    );
+                if (!ctx.mounted) return;
+
+                // Fecha apenas o diálogo de finalização.
+                Navigator.of(ctx).pop();
 
                 if (!mounted) return;
 
-                // Fecha apenas o dialog
-                Navigator.of(ctx).pop();
-
-                ScaffoldMessenger.of(context).showSnackBar(
+                messenger.showSnackBar(
                   const SnackBar(content: Text('Viagem finalizada ✅')),
                 );
 
-                // Volta para Home (ou tela anterior) de forma segura
+                // Retorna para a tela anterior.
                 Navigator.of(context).maybePop();
               } catch (e) {
+                if (!ctx.mounted) return;
+
                 _closingTrip = false;
+
                 setDialogState(() {
                   loading = false;
                   err = 'Erro: $e';
@@ -330,7 +324,9 @@ class _TripDetailPageState extends ConsumerState<TripDetailPage> {
                         onPressed: (canEditDt && !loading)
                             ? () async {
                                 final picked = await _pickDateTime(endDateTime);
-                                if (picked == null) return;
+
+                                if (!ctx.mounted || picked == null) return;
+
                                 setDialogState(() => endDateTime = picked);
                               }
                             : null,

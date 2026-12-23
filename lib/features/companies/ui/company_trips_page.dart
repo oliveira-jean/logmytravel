@@ -80,7 +80,7 @@ class _CompanyTripsPageState extends ConsumerState<CompanyTripsPage> {
                     children: [
                       Expanded(
                         child: DropdownButtonFormField<String>(
-                          value: _status,
+                          initialValue: _status,
                           decoration: const InputDecoration(
                             labelText: 'Status',
                             prefixIcon: Icon(Icons.filter_alt),

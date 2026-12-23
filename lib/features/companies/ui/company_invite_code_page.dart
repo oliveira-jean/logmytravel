@@ -20,7 +20,7 @@ class _CompanyInviteCodePageState extends ConsumerState<CompanyInviteCodePage> {
 
   Future<Map<String, dynamic>> _loadCompany() async {
     final profileSnap = await ref.read(myProfileProvider.future);
-    final p = profileSnap.data() as Map<String, dynamic>? ?? {};
+    final p = profileSnap.data() ?? <String, dynamic>{};
     final accountType = (p['accountType'] ?? 'individual').toString();
     final role = (p['role'] ?? 'member').toString();
     final companyId = (p['companyId'] ?? '').toString();

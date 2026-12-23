@@ -19,9 +19,9 @@ final companyTripsStreamProvider =
 
       return profileAsync.when(
         loading: () => const Stream.empty(),
-        error: (_, __) => const Stream.empty(),
+        error: (_, _) => const Stream.empty(),
         data: (snap) {
-          final p = snap.data() as Map<String, dynamic>? ?? {};
+          final p = snap.data() ?? <String, dynamic>{};
           final accountType = (p['accountType'] ?? 'individual').toString();
           final companyId = (p['companyId'] ?? '').toString();
 

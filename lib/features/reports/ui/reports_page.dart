@@ -50,6 +50,19 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
     return int.tryParse('$v') ?? 0;
   }
 
+  /// Converte mapas do Firestore de forma segura.
+  Map<String, dynamic> _asStringMap(Object? value) {
+    if (value is Map<String, dynamic>) {
+      return value;
+    }
+
+    if (value is Map) {
+      return value.map((key, value) => MapEntry(key.toString(), value));
+    }
+
+    return <String, dynamic>{};
+  }
+
   int _calcKm(Map<String, dynamic> t) {
     final a = _toInt(t['startOdometerKm']);
     final b = t['endOdometerKm'];
@@ -60,7 +73,7 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
   }
 
   String _vehicleLabel(Map<String, dynamic> t) {
-    final v = (t['vehicle'] as Map?) ?? {};
+    final v = _asStringMap(t['vehicle']);
     final model = (v['model'] ?? '').toString().trim();
     final plate = (v['plate'] ?? '').toString().trim();
     final out = [model, plate].where((x) => x.isNotEmpty).join(' • ');
@@ -68,7 +81,7 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
   }
 
   String _originLabel(Map<String, dynamic> t) {
-    final o = (t['origin'] as Map?) ?? {};
+    final o = _asStringMap(t['origin']);
     final state = (o['state'] ?? '').toString().trim();
     final city = (o['city'] ?? '').toString().trim();
     final place = (o['place'] ?? '').toString().trim();
@@ -80,7 +93,7 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
   bool _passesVehicleFilter(Map<String, dynamic> t) {
     final q = _vehicleFilter.trim().toLowerCase();
     if (q.isEmpty) return true;
-    final v = (t['vehicle'] as Map?) ?? {};
+    final v = _asStringMap(t['vehicle']);
     final model = (v['model'] ?? '').toString().toLowerCase();
     final plate = (v['plate'] ?? '').toString().toLowerCase();
     return model.contains(q) || plate.contains(q);
@@ -88,13 +101,16 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
 
   Future<void> _pickRange() async {
     final initial = _range;
+
     final picked = await showDateRangePicker(
       context: context,
       firstDate: DateTime(2020),
       lastDate: DateTime(2100),
       initialDateRange: initial,
     );
-    if (picked == null) return;
+
+    if (!mounted || picked == null) return;
+
     setState(() => _range = picked);
   }
 
@@ -109,13 +125,16 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
 
     try {
       final profileSnap = await ref.read(myProfileProvider.future);
-      final p = profileSnap.data() as Map<String, dynamic>? ?? {};
+
+      if (!mounted) return;
+
+      final p = profileSnap.data() ?? <String, dynamic>{};
       final accountType = (p['accountType'] ?? 'individual').toString();
       final companyId = (p['companyId'] ?? '').toString();
       final uid = profileSnap.id;
 
       final ownerType = accountType;
-      final ownerId = (accountType == 'corporate') ? companyId : uid;
+      final ownerId = accountType == 'corporate' ? companyId : uid;
 
       final repo = ref.read(tripsRepoProvider);
 
@@ -127,14 +146,20 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
         status: _status,
       );
 
-      // filtro por veículo (MVP client-side)
+      if (!mounted) return;
+
+      // Filtro por veículo (MVP client-side).
       final filtered = rows.where(_passesVehicleFilter).toList();
 
       setState(() => _rows = filtered);
     } catch (e) {
+      if (!mounted) return;
+
       setState(() => _err = 'Erro ao gerar relatório: $e');
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() => _loading = false);
+      }
     }
   }
 
@@ -167,7 +192,7 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
       final startAt = _fmtDateTime(t['startAt']);
       final endAt = _fmtDateTime(t['endAt']);
 
-      final v = (t['vehicle'] as Map?) ?? {};
+      final v = _asStringMap(t['vehicle']);
       final model = (v['model'] ?? '').toString();
       final plate = (v['plate'] ?? '').toString();
 
@@ -200,24 +225,34 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
 
     final csv = _buildCsv(_rows);
 
-    await showDialog(
+    await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: const Text('Exportar CSV'),
         content: SizedBox(
           width: 520,
           child: SingleChildScrollView(child: SelectableText(csv)),
         ),
         actions: [
+          // Apenas fecha o diálogo.
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+            },
             child: const Text('Fechar'),
           ),
+
+          // Copia o CSV e fecha o diálogo.
           ElevatedButton.icon(
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: csv));
+
+              if (!dialogContext.mounted) return;
+
+              Navigator.of(dialogContext).pop();
+
               if (!mounted) return;
-              Navigator.of(ctx).pop();
+
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(
                   content: Text('CSV copiado ✅ (cole no Excel/Sheets)'),
@@ -278,7 +313,7 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
                     children: [
                       Expanded(
                         child: DropdownButtonFormField<String>(
-                          value: _status,
+                          initialValue: _status,
                           items: const [
                             DropdownMenuItem(
                               value: 'all',

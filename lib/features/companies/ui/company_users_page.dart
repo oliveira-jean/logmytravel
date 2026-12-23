@@ -18,7 +18,7 @@ class CompanyUsersPage extends ConsumerWidget {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('Erro profile: $e')),
         data: (snap) {
-          final p = snap.data() as Map<String, dynamic>? ?? {};
+          final p = snap.data() ?? <String, dynamic>{};
           final accountType = (p['accountType'] ?? 'individual').toString();
           final role = (p['role'] ?? 'member').toString();
 
@@ -42,7 +42,7 @@ class CompanyUsersPage extends ConsumerWidget {
               return ListView.separated(
                 padding: const EdgeInsets.all(12),
                 itemCount: docs.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                separatorBuilder: (_, _) => const SizedBox(height: 8),
                 itemBuilder: (context, i) {
                   final d = docs[i];
                   final u = d.data();
