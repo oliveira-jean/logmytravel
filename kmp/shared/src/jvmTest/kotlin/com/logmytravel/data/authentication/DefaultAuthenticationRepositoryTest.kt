@@ -108,11 +108,13 @@ class DefaultAuthenticationRepositoryTest {
             lastValidatedAt = NOW - 1_000L,
         )
 
-    private class Fixture {
+    private class Fixture(
+        currentTime: Long = NOW,
+    ) {
         val identityProvider = FakeIdentityProvider()
         val backend = FakeAuthenticationBackend()
         val store = FakeSessionStore()
-        val clock = EventClock { NOW }
+        val clock = EventClock { currentTime }
 
         val repository =
             DefaultAuthenticationRepository(
@@ -311,6 +313,156 @@ class DefaultAuthenticationRepositoryTest {
                 result,
             )
 
+            assertNull(fixture.store.currentSession())
+        }
+
+    @Test
+    fun shouldAcceptCachedSessionAtExactSevenDayLimit() =
+        runTest {
+            val fixture = Fixture()
+            val session = createSession()
+
+            fixture.identityProvider.identity.value =
+                IdentityProviderIdentity(USER_ID)
+
+            fixture.identityProvider.tokenResult =
+                IdentityProviderResult.Failure(
+                    IdentityProviderError.NETWORK_ERROR,
+                )
+
+            fixture.store.seed(
+                PersistedAuthenticationSession(
+                    session = session,
+                    lastValidatedAt = NOW - 7L * 24 * 60 * 60 * 1000,
+                ),
+            )
+
+            val result = fixture.repository.restoreSession()
+
+            assertEquals(SessionRestorationResult.Offline(session), result)
+        }
+
+    @Test
+    fun shouldRejectCachedSessionOlderThanSevenDays() =
+        runTest {
+            val fixture = Fixture()
+
+            fixture.identityProvider.identity.value =
+                IdentityProviderIdentity(USER_ID)
+
+            fixture.identityProvider.tokenResult =
+                IdentityProviderResult.Failure(
+                    IdentityProviderError.NETWORK_ERROR,
+                )
+
+            fixture.store.seed(
+                PersistedAuthenticationSession(
+                    session = createSession(),
+                    lastValidatedAt = NOW - (7L * 24 * 60 * 60 * 1000) - 1L,
+                ),
+            )
+
+            val result = fixture.repository.restoreSession()
+
+            assertEquals(
+                SessionRestorationResult.Failure(
+                    AuthenticationError.NETWORK_ERROR,
+                ),
+                result,
+            )
+            assertNull(fixture.store.currentSession())
+        }
+
+    @Test
+    fun shouldRejectCachedSessionWithZeroTimestamp() =
+        runTest {
+            val fixture = Fixture()
+
+            fixture.identityProvider.identity.value =
+                IdentityProviderIdentity(USER_ID)
+
+            fixture.identityProvider.tokenResult =
+                IdentityProviderResult.Failure(
+                    IdentityProviderError.NETWORK_ERROR,
+                )
+
+            fixture.store.seed(
+                PersistedAuthenticationSession(
+                    session = createSession(),
+                    lastValidatedAt = 0L,
+                ),
+            )
+
+            val result = fixture.repository.restoreSession()
+
+            assertEquals(
+                SessionRestorationResult.Failure(
+                    AuthenticationError.NETWORK_ERROR,
+                ),
+                result,
+            )
+            assertNull(fixture.store.currentSession())
+        }
+
+    @Test
+    fun shouldRejectCachedSessionWithNegativeTimestamp() =
+        runTest {
+            val fixture = Fixture()
+
+            fixture.identityProvider.identity.value =
+                IdentityProviderIdentity(USER_ID)
+
+            fixture.identityProvider.tokenResult =
+                IdentityProviderResult.Failure(
+                    IdentityProviderError.NETWORK_ERROR,
+                )
+
+            fixture.store.seed(
+                PersistedAuthenticationSession(
+                    session = createSession(),
+                    lastValidatedAt = -1L,
+                ),
+            )
+
+            val result = fixture.repository.restoreSession()
+
+            assertEquals(
+                SessionRestorationResult.Failure(
+                    AuthenticationError.NETWORK_ERROR,
+                ),
+                result,
+            )
+            assertNull(fixture.store.currentSession())
+        }
+
+    @Test
+    fun shouldRejectCachedSessionWithFutureTimestamp() =
+        runTest {
+            val fixture = Fixture()
+
+            fixture.identityProvider.identity.value =
+                IdentityProviderIdentity(USER_ID)
+
+            fixture.identityProvider.tokenResult =
+                IdentityProviderResult.Failure(
+                    IdentityProviderError.NETWORK_ERROR,
+                )
+
+            fixture.store.seed(
+                PersistedAuthenticationSession(
+                    session = createSession(),
+                    lastValidatedAt = NOW + 1L,
+                ),
+            )
+
+            val result = fixture.repository.restoreSession()
+
+            assertEquals(
+                SessionRestorationResult.Failure(
+                    AuthenticationError.NETWORK_ERROR,
+                ),
+                result,
+            )
             assertNull(fixture.store.currentSession())
         }
 }
