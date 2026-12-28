@@ -20,9 +20,8 @@ import kotlinx.coroutines.sync.Mutex
  * de apresentação da sessão do usuário.
  */
 class AuthenticationViewModel(
-    private val authenticationRepository: AuthenticationRepository
+    private val authenticationRepository: AuthenticationRepository,
 ) : ViewModel() {
-
     private val _uiState = MutableStateFlow(AuthenticationUiState())
 
     val uiState: StateFlow<AuthenticationUiState> =
@@ -47,199 +46,263 @@ class AuthenticationViewModel(
                     val result = authenticationRepository.restoreSession()
                 ) {
                     is SessionRestorationResult.Success -> {
-                        _uiState.value = _uiState.value.copy(
-                            session = result.session,
-                            isLoading = false,
-                            error = null
-                        )
+                        _uiState.value =
+                            _uiState.value.copy(
+                                session = result.session,
+                                isLoading = false,
+                                isOffline = false,
+                                error = null,
+                            )
+                    }
+
+                    is SessionRestorationResult.Offline -> {
+                        _uiState.value =
+                            _uiState.value.copy(
+                                session = result.session,
+                                isLoading = false,
+                                isOffline = true,
+                                error = null,
+                            )
                     }
 
                     SessionRestorationResult.NoSession -> {
-                        _uiState.value = _uiState.value.copy(
-                            session = null,
-                            isLoading = false,
-                            error = null
-                        )
+                        _uiState.value =
+                            _uiState.value.copy(
+                                session = null,
+                                isLoading = false,
+                                isOffline = false,
+                                error = null,
+                            )
                     }
 
                     is SessionRestorationResult.Failure -> {
-                        _uiState.value = _uiState.value.copy(
-                            session = null,
-                            isLoading = false,
-                            error = errorMessage(result.error)
-                        )
+                        _uiState.value =
+                            _uiState.value.copy(
+                                session = null,
+                                isLoading = false,
+                                isOffline = false,
+                                error = errorMessage(result.error),
+                            )
                     }
                 }
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    session = null,
-                    isLoading = false,
-                    error = "Não foi possível restaurar a sessão."
-                )
+                _uiState.value =
+                    _uiState.value.copy(
+                        session = null,
+                        isLoading = false,
+                        isOffline = false,
+                        error = "Não foi possível restaurar a sessão.",
+                    )
             } finally {
                 operationMutex.unlock()
             }
         }
     }
 
-    fun signIn(email: String, password: String) {
+    /**
+     * Realiza o login do usuário.
+     */
+    fun signIn(
+        email: String,
+        password: String,
+    ) {
         viewModelScope.launch {
             if (!operationMutex.tryLock()) return@launch
 
             try {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = true,
-                    error = null
-                )
+                _uiState.value =
+                    _uiState.value.copy(
+                        isLoading = true,
+                        error = null,
+                    )
 
                 when (
-                    val result = authenticationRepository.signIn(
-                        email = email,
-                        password = password
-                    )
+                    val result =
+                        authenticationRepository.signIn(
+                            email = email,
+                            password = password,
+                        )
                 ) {
                     is AuthenticationResult.Success -> {
-                        _uiState.value = _uiState.value.copy(
-                            session = result.session,
-                            isLoading = false,
-                            error = null
-                        )
+                        _uiState.value =
+                            _uiState.value.copy(
+                                session = result.session,
+                                isLoading = false,
+                                isOffline = false,
+                                error = null,
+                            )
                     }
 
                     is AuthenticationResult.Failure -> {
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            error = errorMessage(result.error)
-                        )
+                        _uiState.value =
+                            _uiState.value.copy(
+                                isLoading = false,
+                                error = errorMessage(result.error),
+                            )
                     }
                 }
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = "Não foi possível realizar o login."
-                )
+                _uiState.value =
+                    _uiState.value.copy(
+                        isLoading = false,
+                        error = "Não foi possível realizar o login.",
+                    )
             } finally {
                 operationMutex.unlock()
             }
         }
     }
 
+    /**
+     * Encerra a sessão local e solicita logout
+     * ao provedor de identidade.
+     */
     fun signOut() {
         viewModelScope.launch {
             if (!operationMutex.tryLock()) return@launch
 
             try {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = true,
-                    error = null
-                )
+                _uiState.value =
+                    _uiState.value.copy(
+                        isLoading = true,
+                        error = null,
+                    )
 
                 when (
                     val result = authenticationRepository.signOut()
                 ) {
                     is AuthenticationOperationResult.Success -> {
-                        _uiState.value = _uiState.value.copy(
-                            session = null,
-                            isLoading = false,
-                            error = null
-                        )
+                        _uiState.value =
+                            _uiState.value.copy(
+                                session = null,
+                                isLoading = false,
+                                isOffline = false,
+                                error = null,
+                            )
                     }
 
                     is AuthenticationOperationResult.Failure -> {
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            error = errorMessage(result.error)
-                        )
+                        _uiState.value =
+                            _uiState.value.copy(
+                                session = null,
+                                isLoading = false,
+                                isOffline = false,
+                                error = errorMessage(result.error),
+                            )
                     }
                 }
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = "Não foi possível encerrar a sessão."
-                )
+                _uiState.value =
+                    _uiState.value.copy(
+                        session = null,
+                        isLoading = false,
+                        isOffline = false,
+                        error = "Não foi possível encerrar a sessão.",
+                    )
             } finally {
                 operationMutex.unlock()
             }
         }
     }
 
+    /**
+     * Solicita ao backend a troca do tenant ativo.
+     */
     fun selectTenant(tenantId: String) {
         viewModelScope.launch {
             if (!operationMutex.tryLock()) return@launch
 
             try {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = true,
-                    error = null
-                )
+                _uiState.value =
+                    _uiState.value.copy(
+                        isLoading = true,
+                        error = null,
+                    )
 
                 when (
-                    val result = authenticationRepository.selectTenant(
-                        tenantId = tenantId
-                    )
+                    val result =
+                        authenticationRepository.selectTenant(
+                            tenantId = tenantId,
+                        )
                 ) {
                     is AuthenticationResult.Success -> {
-                        _uiState.value = _uiState.value.copy(
-                            session = result.session,
-                            isLoading = false,
-                            error = null
-                        )
+                        _uiState.value =
+                            _uiState.value.copy(
+                                session = result.session,
+                                isLoading = false,
+                                isOffline = false,
+                                error = null,
+                            )
                     }
 
                     is AuthenticationResult.Failure -> {
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            error = errorMessage(result.error)
-                        )
+                        _uiState.value =
+                            _uiState.value.copy(
+                                isLoading = false,
+                                error = errorMessage(result.error),
+                            )
                     }
                 }
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = "Não foi possível trocar o ambiente."
-                )
+                _uiState.value =
+                    _uiState.value.copy(
+                        isLoading = false,
+                        error = "Não foi possível trocar o ambiente.",
+                    )
             } finally {
                 operationMutex.unlock()
             }
         }
     }
 
-    private fun errorMessage(error: AuthenticationError): String {
-        return when (error) {
-            AuthenticationError.INVALID_CREDENTIALS ->
+    /**
+     * Converte erros de autenticação em mensagens
+     * compreensíveis para o usuário.
+     */
+    private fun errorMessage(error: AuthenticationError): String =
+        when (error) {
+            AuthenticationError.INVALID_CREDENTIALS -> {
                 "E-mail ou senha inválidos."
+            }
 
-            AuthenticationError.USER_NOT_FOUND ->
+            AuthenticationError.USER_NOT_FOUND -> {
                 "Usuário não encontrado."
+            }
 
-            AuthenticationError.ACCOUNT_DISABLED ->
+            AuthenticationError.ACCOUNT_DISABLED -> {
                 "Esta conta está desativada."
+            }
 
-            AuthenticationError.EMAIL_NOT_VERIFIED ->
+            AuthenticationError.EMAIL_NOT_VERIFIED -> {
                 "O e-mail ainda não foi verificado."
+            }
 
-            AuthenticationError.NETWORK_ERROR ->
+            AuthenticationError.NETWORK_ERROR -> {
                 "Falha de conexão. Verifique sua internet."
+            }
 
-            AuthenticationError.SESSION_EXPIRED ->
+            AuthenticationError.SESSION_EXPIRED -> {
                 "Sua sessão expirou. Entre novamente."
+            }
 
-            AuthenticationError.TENANT_ACCESS_DENIED ->
+            AuthenticationError.TENANT_ACCESS_DENIED -> {
                 "Você não possui acesso a este ambiente."
+            }
 
-            AuthenticationError.TOO_MANY_REQUESTS ->
+            AuthenticationError.TOO_MANY_REQUESTS -> {
                 "Muitas tentativas. Aguarde e tente novamente."
+            }
 
-            AuthenticationError.UNKNOWN_ERROR ->
+            AuthenticationError.UNKNOWN_ERROR -> {
                 "Ocorreu um erro inesperado."
+            }
         }
-    }
 }

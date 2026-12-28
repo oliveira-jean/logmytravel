@@ -1,4 +1,3 @@
-
 package com.logmytravel.core.identity
 
 /**
@@ -14,15 +13,22 @@ sealed interface SessionRestorationResult {
     ) : SessionRestorationResult
 
     /**
-     * Não existe identidade autenticada no provedor.
+     * Sessão local anteriormente autorizada.
      *
-     * É uma condição normal, não um erro.
+     * Permite continuidade operacional offline,
+     * mas não representa autorização remota atual.
+     */
+    data class Offline(
+        val session: UserSession
+    ) : SessionRestorationResult
+
+    /**
+     * Não existe identidade autenticada no provedor.
      */
     data object NoSession : SessionRestorationResult
 
     /**
-     * Existe uma identidade, mas não foi possível
-     * restaurar uma sessão autorizada.
+     * Não foi possível restaurar uma sessão utilizável.
      */
     data class Failure(
         val error: AuthenticationError

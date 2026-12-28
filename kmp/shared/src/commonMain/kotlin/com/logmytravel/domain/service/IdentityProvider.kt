@@ -30,12 +30,20 @@ interface IdentityProvider {
         forceRefresh: Boolean = false
     ): IdentityProviderResult
 
-    /**
-     * Observa alterações na identidade autenticada.
-     *
-     * null significa que não existe identidade autenticada.
-     */
-    fun observeIdentity(): Flow<IdentityProviderIdentity?>
+/**
+ * Observa a identidade autenticada no provedor.
+ *
+ * O Flow deve emitir imediatamente o estado atual
+ * da autenticação ao iniciar a coleta, inclusive null
+ * quando não existir identidade autenticada.
+ *
+ * Isso permite restaurar a sessão usando first()
+ * sem aguardar uma alteração futura de identidade.
+ *
+ * Implementações devem preservar essa semântica
+ * tanto no Android quanto no iOS.
+ */
+fun observeIdentity(): Flow<IdentityProviderIdentity?>
 
     /**
      * Encerra a autenticação no provedor.

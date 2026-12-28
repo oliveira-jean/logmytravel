@@ -1,4 +1,3 @@
-
 package com.logmytravel.presentation.authentication
 
 import com.logmytravel.core.identity.AccountType
@@ -10,6 +9,12 @@ import kotlin.test.assertTrue
 
 class AuthenticationUiStateTest {
 
+    private fun createSession() = UserSession(
+        userId = "user-123",
+        tenantId = "tenant-456",
+        accountType = AccountType.INDIVIDUAL
+    )
+
     @Test
     fun initialStateIsLoading() {
         val state = AuthenticationUiState()
@@ -17,17 +22,16 @@ class AuthenticationUiStateTest {
         assertTrue(state.isLoading)
         assertFalse(state.isAuthenticated)
         assertFalse(state.isUnauthenticated)
+        assertFalse(state.isAuthenticatedOffline)
+        assertFalse(state.isAuthenticatedOnline)
+        assertFalse(state.isOffline)
         assertEquals(null, state.session)
         assertEquals(null, state.error)
     }
 
     @Test
-    fun authenticatedStateContainsSession() {
-        val session = UserSession(
-            userId = "user-123",
-            tenantId = "tenant-456",
-            accountType = AccountType.INDIVIDUAL
-        )
+    fun authenticatedOnlineStateIsIdentifiedCorrectly() {
+        val session = createSession()
 
         val state = AuthenticationUiState(
             session = session,
@@ -35,6 +39,25 @@ class AuthenticationUiStateTest {
         )
 
         assertTrue(state.isAuthenticated)
+        assertTrue(state.isAuthenticatedOnline)
+        assertFalse(state.isAuthenticatedOffline)
+        assertFalse(state.isUnauthenticated)
+        assertEquals(session, state.session)
+    }
+
+    @Test
+    fun authenticatedOfflineStateIsIdentifiedCorrectly() {
+        val session = createSession()
+
+        val state = AuthenticationUiState(
+            session = session,
+            isLoading = false,
+            isOffline = true
+        )
+
+        assertTrue(state.isAuthenticated)
+        assertTrue(state.isAuthenticatedOffline)
+        assertFalse(state.isAuthenticatedOnline)
         assertFalse(state.isUnauthenticated)
         assertEquals(session, state.session)
     }
@@ -48,15 +71,13 @@ class AuthenticationUiStateTest {
 
         assertFalse(state.isAuthenticated)
         assertTrue(state.isUnauthenticated)
+        assertFalse(state.isAuthenticatedOffline)
+        assertFalse(state.isAuthenticatedOnline)
     }
 
     @Test
     fun errorDoesNotRemovePreviousSession() {
-        val session = UserSession(
-            userId = "user-123",
-            tenantId = "tenant-456",
-            accountType = AccountType.CORPORATE
-        )
+        val session = createSession()
 
         val state = AuthenticationUiState(
             session = session,
@@ -65,6 +86,7 @@ class AuthenticationUiStateTest {
         )
 
         assertTrue(state.isAuthenticated)
+        assertTrue(state.isAuthenticatedOnline)
         assertEquals(session, state.session)
         assertEquals("Tenant access denied.", state.error)
     }

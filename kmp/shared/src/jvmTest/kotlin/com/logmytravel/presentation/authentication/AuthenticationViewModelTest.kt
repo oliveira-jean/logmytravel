@@ -95,9 +95,9 @@ class AuthenticationViewModelTest {
         }
 
         override suspend fun signOut(): AuthenticationOperationResult {
-            if (signOutResult is AuthenticationOperationResult.Success) {
-                sessionFlow.value = null
-            }
+            // O logout local sempre encerra a sessão,
+            // mesmo quando o provedor remoto apresenta falha.
+            sessionFlow.value = null
 
             return signOutResult
         }
@@ -139,6 +139,29 @@ class AuthenticationViewModelTest {
 
             assertFalse(state.isLoading)
             assertTrue(state.isAuthenticated)
+            assertEquals(session, state.session)
+            assertNull(state.error)
+        }
+
+    @Test
+    fun shouldRestoreSessionInOfflineMode() =
+        runTest(testDispatcher) {
+            val repository = FakeAuthenticationRepository()
+            val session = createSession()
+
+            repository.restoreSessionResult =
+                SessionRestorationResult.Offline(session)
+
+            val viewModel = AuthenticationViewModel(repository)
+
+            advanceUntilIdle()
+
+            val state = viewModel.uiState.value
+
+            assertFalse(state.isLoading)
+            assertTrue(state.isAuthenticated)
+            assertTrue(state.isAuthenticatedOffline)
+            assertFalse(state.isAuthenticatedOnline)
             assertEquals(session, state.session)
             assertNull(state.error)
         }
@@ -283,7 +306,7 @@ class AuthenticationViewModelTest {
         }
 
     @Test
-    fun shouldPreserveSessionWhenSignOutFails() =
+    fun shouldClearLocalSessionWhenSignOutFails() =
         runTest(testDispatcher) {
             val repository = FakeAuthenticationRepository()
             val session = createSession()
@@ -306,8 +329,9 @@ class AuthenticationViewModelTest {
             val state = viewModel.uiState.value
 
             assertFalse(state.isLoading)
-            assertTrue(state.isAuthenticated)
-            assertEquals(session, state.session)
+            assertFalse(state.isAuthenticated)
+            assertTrue(state.isUnauthenticated)
+            assertNull(state.session)
             assertNotNull(state.error)
         }
 
@@ -419,28 +443,30 @@ class AuthenticationViewModelTest {
 
             assertEquals(1, repository.signInCalls)
         }
-        @Test
-fun shouldReportNetworkErrorWhenSessionRestorationFails() = runTest {
-    val repository = FakeAuthenticationRepository()
 
-    repository.restoreSessionResult =
-        SessionRestorationResult.Failure(
-            AuthenticationError.NETWORK_ERROR
-        )
+    @Test
+    fun shouldReportNetworkErrorWhenSessionRestorationFails() =
+        runTest {
+            val repository = FakeAuthenticationRepository()
 
-    val viewModel = AuthenticationViewModel(repository)
+            repository.restoreSessionResult =
+                SessionRestorationResult.Failure(
+                    AuthenticationError.NETWORK_ERROR,
+                )
 
-    advanceUntilIdle()
+            val viewModel = AuthenticationViewModel(repository)
 
-    val state = viewModel.uiState.value
+            advanceUntilIdle()
 
-    assertFalse(state.isLoading)
-    assertFalse(state.isAuthenticated)
-    assertNull(state.session)
+            val state = viewModel.uiState.value
 
-    assertEquals(
-        "Falha de conexão. Verifique sua internet.",
-        state.error
-    )
-}
+            assertFalse(state.isLoading)
+            assertFalse(state.isAuthenticated)
+            assertNull(state.session)
+
+            assertEquals(
+                "Falha de conexão. Verifique sua internet.",
+                state.error,
+            )
+        }
 }
