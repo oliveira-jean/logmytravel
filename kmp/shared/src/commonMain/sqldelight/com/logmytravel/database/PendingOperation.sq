@@ -1,0 +1,125 @@
+
+CREATE TABLE pending_operation (
+    operation_id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    aggregate_type TEXT NOT NULL
+        CHECK (aggregate_type IN ('VEHICLE', 'TRIP', 'STOP')),
+    aggregate_id TEXT NOT NULL,
+    operation_type TEXT NOT NULL
+        CHECK (operation_type IN ('CREATE', 'UPDATE', 'DELETE')),
+    payload TEXT NOT NULL
+        CHECK (length(trim(payload)) > 0),
+    created_at INTEGER NOT NULL
+        CHECK (created_at > 0),
+    status TEXT NOT NULL
+        CHECK (status IN ('PENDING', 'PROCESSING', 'FAILED', 'ACKNOWLEDGED')),
+    retry_count INTEGER NOT NULL DEFAULT 0
+        CHECK (retry_count >= 0),
+    last_attempt_at INTEGER,
+    last_error TEXT,
+
+    CHECK (
+        last_attempt_at IS NULL
+        OR last_attempt_at > 0
+    ),
+
+    CHECK (
+        last_attempt_at IS NULL
+        OR last_attempt_at >= created_at
+    ),
+
+    CHECK (
+        last_error IS NULL
+        OR length(trim(last_error)) > 0
+    ),
+
+    CHECK (
+        (status = 'PENDING' AND last_error IS NULL)
+        OR
+        (status = 'PROCESSING'
+            AND last_attempt_at IS NOT NULL
+            AND retry_count >= 1
+            AND last_error IS NULL)
+        OR
+        (status = 'FAILED'
+            AND last_attempt_at IS NOT NULL
+            AND retry_count >= 1
+            AND last_error IS NOT NULL)
+        OR
+        (status = 'ACKNOWLEDGED'
+            AND last_attempt_at IS NOT NULL
+            AND retry_count >= 1
+            AND last_error IS NULL)
+    )
+);
+
+CREATE INDEX pending_operation_tenant_status_created
+ON pending_operation (tenant_id, status, created_at);
+
+CREATE INDEX pending_operation_tenant_aggregate
+ON pending_operation (tenant_id, aggregate_type, aggregate_id);
+
+
+-- Insere uma nova operação.
+insertOperation:
+INSERT INTO pending_operation (
+    operation_id,
+    tenant_id,
+    aggregate_type,
+    aggregate_id,
+    operation_type,
+    payload,
+    created_at,
+    status,
+    retry_count,
+    last_attempt_at,
+    last_error
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+
+-- Recupera uma operação por ID, respeitando o tenant.
+selectOperationById:
+SELECT *
+FROM pending_operation
+WHERE operation_id = ?
+  AND tenant_id = ?;
+
+
+-- Recupera operações pendentes de sincronização.
+selectPendingOperations:
+SELECT *
+FROM pending_operation
+WHERE tenant_id = ?
+  AND status IN ('PENDING', 'FAILED')
+ORDER BY created_at ASC
+LIMIT ?;
+
+
+-- Atualiza somente os campos de estado da operação.
+updateOperationState:
+UPDATE pending_operation
+SET
+    status = ?,
+    retry_count = ?,
+    last_attempt_at = ?,
+    last_error = ?
+WHERE operation_id = ?
+  AND tenant_id = ?
+  AND status = ?;
+
+
+-- Confere quantas operações ainda aguardam sincronização.
+countPendingOperations:
+SELECT COUNT(*)
+FROM pending_operation
+WHERE tenant_id = ?
+  AND status IN ('PENDING', 'FAILED');
+
+
+-- Remove operações já confirmadas pelo servidor.
+deleteAcknowledgedOperation:
+DELETE FROM pending_operation
+WHERE operation_id = ?
+  AND tenant_id = ?
+  AND status = 'ACKNOWLEDGED';

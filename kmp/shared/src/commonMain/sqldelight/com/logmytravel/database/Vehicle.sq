@@ -1,0 +1,68 @@
+
+-- Tabela local de veículos.
+-- Os timestamps são armazenados em Unix Epoch Milliseconds (UTC).
+
+CREATE TABLE vehicle (
+    id TEXT NOT NULL PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    plate TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+    -- Impede placas duplicadas dentro do mesmo tenant.
+    -- Tenants diferentes podem cadastrar a mesma placa.
+    CREATE UNIQUE INDEX idx_vehicle_tenant_plate
+    ON vehicle (tenant_id, plate);
+
+-- Consulta de veículos pertencentes a uma empresa.
+
+selectAllForTenant:
+SELECT *
+FROM vehicle
+WHERE tenant_id = ?
+ORDER BY model ASC;
+
+-- Consulta de veículo por identificador.
+
+-- Consulta de veículo com isolamento por empresa.
+
+selectById:
+SELECT *
+FROM vehicle
+WHERE id = ?
+  AND tenant_id = ?;
+
+-- Consulta de veículo por placa, restrita ao tenant.
+
+selectByPlate:
+SELECT *
+FROM vehicle
+WHERE tenant_id = ?
+  AND plate = ?
+LIMIT 1;
+
+-- Inserção de veículo.
+
+insertVehicle:
+INSERT INTO vehicle (
+    id,
+    tenant_id,
+    model,
+    plate,
+    created_at,
+    updated_at
+)
+VALUES (?, ?, ?, ?, ?, ?);
+
+-- Atualização de veículo.
+
+updateVehicle:
+UPDATE vehicle
+SET
+    model = ?,
+    plate = ?,
+    updated_at = ?
+WHERE id = ?
+  AND tenant_id = ?;
