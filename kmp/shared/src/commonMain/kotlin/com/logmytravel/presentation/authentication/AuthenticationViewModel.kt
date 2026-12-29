@@ -301,6 +301,10 @@ class AuthenticationViewModel(
                 "Muitas tentativas. Aguarde e tente novamente."
             }
 
+            AuthenticationError.INVALID_SESSION -> {
+                "A sessão recebida é inválida. Entre novamente."
+            }
+
             AuthenticationError.UNKNOWN_ERROR -> {
                 "Ocorreu um erro inesperado."
             }

@@ -1,4 +1,3 @@
-
 package com.logmytravel.data.authentication
 
 import com.logmytravel.core.identity.AuthenticationError
@@ -7,6 +6,8 @@ import com.logmytravel.core.identity.AuthenticationResult
 import com.logmytravel.core.identity.PersistedAuthenticationSession
 import com.logmytravel.core.identity.SessionRestorationResult
 import com.logmytravel.core.identity.UserSession
+import com.logmytravel.core.identity.UserSessionValidationResult
+import com.logmytravel.core.identity.UserSessionValidator
 import com.logmytravel.domain.repository.AuthenticationRepository
 import com.logmytravel.domain.repository.AuthenticationSessionStore
 import com.logmytravel.domain.service.AuthenticationBackend
@@ -74,7 +75,7 @@ class DefaultAuthenticationRepository(
                         IdentityProviderError.USER_NOT_FOUND,
                         IdentityProviderError.EMAIL_NOT_VERIFIED,
                         IdentityProviderError.INVALID_CREDENTIALS,
-                        -> {
+                            -> {
                             sessionStore.clearSession()
 
                             SessionRestorationResult.Failure(
@@ -84,7 +85,7 @@ class DefaultAuthenticationRepository(
 
                         IdentityProviderError.TOO_MANY_REQUESTS,
                         IdentityProviderError.UNKNOWN_ERROR,
-                        -> {
+                            -> {
                             SessionRestorationResult.Failure(
                                 tokenResult.error.toAuthenticationError(),
                             )
@@ -119,7 +120,7 @@ class DefaultAuthenticationRepository(
                                 AuthenticationError.USER_NOT_FOUND,
                                 AuthenticationError.EMAIL_NOT_VERIFIED,
                                 AuthenticationError.INVALID_CREDENTIALS,
-                                -> {
+                                    -> {
                                     sessionStore.clearSession()
 
                                     SessionRestorationResult.Failure(
@@ -136,6 +137,14 @@ class DefaultAuthenticationRepository(
                         }
 
                         is BackendAuthenticationResult.Success -> {
+                            if (!isValidSession(result.session)) {
+                                sessionStore.clearSession()
+
+                                return SessionRestorationResult.Failure(
+                                    AuthenticationError.INVALID_SESSION,
+                                )
+                            }
+
                             if (result.session.userId != identity.userId) {
                                 sessionStore.clearSession()
 
@@ -146,9 +155,7 @@ class DefaultAuthenticationRepository(
 
                             persistSession(result.session)
 
-                            SessionRestorationResult.Success(
-                                result.session,
-                            )
+                            SessionRestorationResult.Success(result.session)
                         }
                     }
                 }
@@ -194,10 +201,15 @@ class DefaultAuthenticationRepository(
                         }
 
                         is BackendAuthenticationResult.Success -> {
-                            if (
-                                backendResult.session.userId !=
-                                identityResult.userId
-                            ) {
+                            if (!isValidSession(backendResult.session)) {
+                                sessionStore.clearSession()
+
+                                return AuthenticationResult.Failure(
+                                    AuthenticationError.INVALID_SESSION,
+                                )
+                            }
+
+                            if (backendResult.session.userId != identityResult.userId) {
                                 sessionStore.clearSession()
 
                                 return AuthenticationResult.Failure(
@@ -207,9 +219,7 @@ class DefaultAuthenticationRepository(
 
                             persistSession(backendResult.session)
 
-                            AuthenticationResult.Success(
-                                backendResult.session,
-                            )
+                            AuthenticationResult.Success(backendResult.session)
                         }
                     }
                 }
@@ -259,6 +269,14 @@ class DefaultAuthenticationRepository(
                         }
 
                         is BackendAuthenticationResult.Success -> {
+                            if (!isValidSession(result.session)) {
+                                sessionStore.clearSession()
+
+                                return AuthenticationResult.Failure(
+                                    AuthenticationError.INVALID_SESSION,
+                                )
+                            }
+
                             if (
                                 result.session.userId != identity.userId ||
                                 result.session.tenantId != tenantId
@@ -270,9 +288,7 @@ class DefaultAuthenticationRepository(
 
                             persistSession(result.session)
 
-                            AuthenticationResult.Success(
-                                result.session,
-                            )
+                            AuthenticationResult.Success(result.session)
                         }
                     }
                 }
@@ -285,6 +301,7 @@ class DefaultAuthenticationRepository(
             )
         }
     }
+
 
     override suspend fun signOut(): AuthenticationOperationResult {
         var providerFailure = false
@@ -319,6 +336,9 @@ class DefaultAuthenticationRepository(
 
     override fun observeSession(): Flow<UserSession?> = sessionStore.observeSession().map { it?.session }
 
+    private fun isValidSession(session: UserSession): Boolean =
+        UserSessionValidator.validate(session) is UserSessionValidationResult.Valid
+
     private suspend fun persistSession(session: UserSession) {
         sessionStore.saveSession(
             PersistedAuthenticationSession(
@@ -334,14 +354,21 @@ class DefaultAuthenticationRepository(
                 AuthenticationError.NETWORK_ERROR,
             )
         }
+        if (!isValidSession(cachedSession.session)) {
+            sessionStore.clearSession()
+
+            return SessionRestorationResult.Failure(
+                AuthenticationError.INVALID_SESSION,
+            )
+        }
 
         val now = clock.now()
         val lastValidatedAt = cachedSession.lastValidatedAt
 
         val timestampIsValid =
             now > 0L &&
-                lastValidatedAt > 0L &&
-                lastValidatedAt <= now
+                    lastValidatedAt > 0L &&
+                    lastValidatedAt <= now
 
         if (!timestampIsValid) {
             sessionStore.clearSession()

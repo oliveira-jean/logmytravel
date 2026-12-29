@@ -18,6 +18,7 @@ import com.logmytravel.domain.service.IdentityProviderResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -50,7 +51,13 @@ class DefaultAuthenticationRepositoryTest {
 
         override fun observeIdentity(): Flow<IdentityProviderIdentity?> = identity.asStateFlow()
 
+        var signOutShouldFail: Boolean = false
+
         override suspend fun signOut() {
+            if (signOutShouldFail) {
+                throw IllegalStateException("Simulated sign-out failure")
+            }
+
             identity.value = null
         }
     }
@@ -464,5 +471,306 @@ class DefaultAuthenticationRepositoryTest {
                 result,
             )
             assertNull(fixture.store.currentSession())
+        }
+
+    @Test
+    fun shouldSignInSuccessfullyAndPersistBackendSession() =
+        runTest {
+            val fixture = Fixture()
+            val session = createSession()
+
+            fixture.identityProvider.signInResult =
+                IdentityProviderResult.Success(USER_ID, TOKEN)
+
+            fixture.backend.authenticateResult =
+                BackendAuthenticationResult.Success(session)
+
+            val result = fixture.repository.signIn(
+                email = "test@example.com",
+                password = "test-password",
+            )
+
+            assertEquals(
+                AuthenticationResult.Success(session),
+                result,
+            )
+
+            assertEquals(
+                PersistedAuthenticationSession(session, NOW),
+                fixture.store.currentSession(),
+            )
+        }
+
+    @Test
+    fun shouldRejectInvalidSessionDuringSignIn() =
+        runTest {
+            val fixture = Fixture()
+
+            fixture.identityProvider.signInResult =
+                IdentityProviderResult.Success(USER_ID, TOKEN)
+
+            fixture.backend.authenticateResult =
+                BackendAuthenticationResult.Success(
+                    createSession(userId = ""),
+                )
+
+            fixture.store.seed(createPersistedSession())
+
+            val result = fixture.repository.signIn(
+                email = "test@example.com",
+                password = "test-password",
+            )
+
+            assertEquals(
+                AuthenticationResult.Failure(
+                    AuthenticationError.INVALID_SESSION,
+                ),
+                result,
+            )
+
+            assertNull(fixture.store.currentSession())
+        }
+
+    @Test
+    fun shouldRejectSessionFromAnotherUserDuringSignIn() =
+        runTest {
+            val fixture = Fixture()
+
+            fixture.identityProvider.signInResult =
+                IdentityProviderResult.Success(USER_ID, TOKEN)
+
+            fixture.backend.authenticateResult =
+                BackendAuthenticationResult.Success(
+                    createSession(
+                        userId = "33333333-3333-3333-3333-333333333333",
+                    ),
+                )
+
+            fixture.store.seed(createPersistedSession())
+
+            val result = fixture.repository.signIn(
+                email = "test@example.com",
+                password = "test-password",
+            )
+
+            assertEquals(
+                AuthenticationResult.Failure(
+                    AuthenticationError.TENANT_ACCESS_DENIED,
+                ),
+                result,
+            )
+
+            assertNull(fixture.store.currentSession())
+        }
+
+    @Test
+    fun shouldRejectInvalidCredentialsDuringSignIn() =
+        runTest {
+            val fixture = Fixture()
+
+            fixture.identityProvider.signInResult =
+                IdentityProviderResult.Failure(
+                    IdentityProviderError.INVALID_CREDENTIALS,
+                )
+
+            val result = fixture.repository.signIn(
+                email = "test@example.com",
+                password = "wrong-password",
+            )
+
+            assertEquals(
+                AuthenticationResult.Failure(
+                    AuthenticationError.INVALID_CREDENTIALS,
+                ),
+                result,
+            )
+
+            assertNull(fixture.store.currentSession())
+        }
+
+    @Test
+    fun shouldSelectTenantSuccessfullyAndPersistSession() =
+        runTest {
+            val fixture = Fixture()
+            val session = createSession(
+                tenantId = "44444444-4444-4444-4444-444444444444",
+            )
+
+            fixture.identityProvider.identity.value =
+                IdentityProviderIdentity(USER_ID)
+
+            fixture.backend.selectTenantResult =
+                BackendAuthenticationResult.Success(session)
+
+            val result = fixture.repository.selectTenant(
+                tenantId = session.tenantId,
+            )
+
+            assertEquals(
+                AuthenticationResult.Success(session),
+                result,
+            )
+
+            assertEquals(
+                PersistedAuthenticationSession(session, NOW),
+                fixture.store.currentSession(),
+            )
+        }
+
+    @Test
+    fun shouldRejectDifferentTenantReturnedByBackend() =
+        runTest {
+            val fixture = Fixture()
+
+            fixture.identityProvider.identity.value =
+                IdentityProviderIdentity(USER_ID)
+
+            fixture.backend.selectTenantResult =
+                BackendAuthenticationResult.Success(
+                    createSession(
+                        tenantId = "44444444-4444-4444-4444-444444444444",
+                    ),
+                )
+
+            val result = fixture.repository.selectTenant(
+                tenantId = "55555555-5555-5555-5555-555555555555",
+            )
+
+            assertEquals(
+                AuthenticationResult.Failure(
+                    AuthenticationError.TENANT_ACCESS_DENIED,
+                ),
+                result,
+            )
+
+            assertNull(fixture.store.currentSession())
+        }
+
+    @Test
+    fun shouldRejectTenantSelectionWithoutIdentity() =
+        runTest {
+            val fixture = Fixture()
+
+            val result = fixture.repository.selectTenant(
+                tenantId = TENANT_ID,
+            )
+
+            assertEquals(
+                AuthenticationResult.Failure(
+                    AuthenticationError.SESSION_EXPIRED,
+                ),
+                result,
+            )
+
+            assertNull(fixture.store.currentSession())
+        }
+
+    @Test
+    fun shouldRejectDifferentUserReturnedByBackend() =
+        runTest {
+            val fixture = Fixture()
+            val previousSession = createPersistedSession()
+            fixture.store.seed(previousSession)
+            fixture.identityProvider.identity.value =
+                IdentityProviderIdentity(USER_ID)
+
+            fixture.backend.selectTenantResult =
+                BackendAuthenticationResult.Success(
+                    createSession(
+                        userId = "33333333-3333-3333-3333-333333333333",
+                        tenantId = TENANT_ID,
+                    ),
+                )
+
+            val result = fixture.repository.selectTenant(
+                tenantId = TENANT_ID,
+            )
+
+            assertEquals(
+                AuthenticationResult.Failure(
+                    AuthenticationError.TENANT_ACCESS_DENIED,
+                ),
+                result,
+            )
+
+            assertEquals(
+                previousSession,
+                fixture.store.currentSession(),
+            )
+        }
+
+    @Test
+    fun shouldSignOutSuccessfullyAndClearSession() =
+        runTest {
+            val fixture = Fixture()
+            fixture.identityProvider.identity.value =
+                IdentityProviderIdentity(USER_ID)
+
+            fixture.store.seed(createPersistedSession())
+
+            val result = fixture.repository.signOut()
+
+            assertEquals(
+                AuthenticationOperationResult.Success,
+                result,
+            )
+
+            assertNull(fixture.store.currentSession())
+            assertNull(fixture.identityProvider.identity.value)
+        }
+
+    @Test
+    fun shouldClearLocalSessionWhenIdentityProviderSignOutFails() =
+        runTest {
+            val fixture = Fixture()
+
+            fixture.identityProvider.identity.value =
+                IdentityProviderIdentity(USER_ID)
+
+            fixture.identityProvider.signOutShouldFail = true
+
+            fixture.store.seed(createPersistedSession())
+
+            val result = fixture.repository.signOut()
+
+            assertEquals(
+                AuthenticationOperationResult.Failure(
+                    AuthenticationError.UNKNOWN_ERROR,
+                ),
+                result,
+            )
+
+            assertNull(fixture.store.currentSession())
+
+            // O fake mantém a identidade porque o provedor falhou.
+            assertEquals(
+                IdentityProviderIdentity(USER_ID),
+                fixture.identityProvider.identity.value,
+            )
+        }
+
+    @Test
+    fun shouldObservePersistedSession() =
+        runTest {
+            val fixture = Fixture()
+            val session = createSession()
+
+            fixture.store.seed(createPersistedSession(session))
+
+            val observedSession =
+                fixture.repository.observeSession().first()
+
+            assertEquals(session, observedSession)
+        }
+
+    @Test
+    fun shouldObserveNullWhenNoPersistedSession() =
+        runTest {
+            val fixture = Fixture()
+
+            val observedSession =
+                fixture.repository.observeSession().first()
+
+            assertEquals(null, observedSession)
         }
 }

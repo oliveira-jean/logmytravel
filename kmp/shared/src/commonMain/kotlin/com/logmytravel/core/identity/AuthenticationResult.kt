@@ -34,6 +34,8 @@ enum class AuthenticationError {
 
     TENANT_ACCESS_DENIED,
 
+    INVALID_SESSION,
+
     TOO_MANY_REQUESTS,
 
     UNKNOWN_ERROR
