@@ -1,4 +1,3 @@
-
 package com.logmytravel.data.local
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
@@ -17,6 +16,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import java.sql.SQLException
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
@@ -191,6 +191,33 @@ class SqlDelightAuthenticationSessionStoreTest {
             kotlinx.coroutines.runBlocking {
                 store.saveSession(invalidSession)
             }
+        }
+    }
+
+    @Test
+    fun shouldRejectInvalidAccountTypeAtDatabaseLevel() {
+        assertFailsWith<SQLException> {
+            driver.execute(
+                identifier = null,
+                sql = """
+                    INSERT INTO authentication_session (
+                        id,
+                        user_id,
+                        tenant_id,
+                        account_type,
+                        last_validated_at
+                    )
+                    VALUES (
+                        1,
+                        '11111111-1111-1111-1111-111111111111',
+                        '22222222-2222-2222-2222-222222222222',
+                        'INVALID',
+                        1735689600000
+                    )
+                """.trimIndent(),
+                parameters = 0,
+                binders = null,
+            )
         }
     }
 }

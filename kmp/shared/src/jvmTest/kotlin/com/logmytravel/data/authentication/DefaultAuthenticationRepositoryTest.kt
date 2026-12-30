@@ -83,7 +83,17 @@ class DefaultAuthenticationRepositoryTest {
         private val state =
             MutableStateFlow<PersistedAuthenticationSession?>(null)
 
-        override fun observeSession(): Flow<PersistedAuthenticationSession?> = state.asStateFlow()
+        var observeSessionShouldFail: Boolean = false
+
+        override fun observeSession(): Flow<PersistedAuthenticationSession?> {
+            if (observeSessionShouldFail) {
+                return kotlinx.coroutines.flow.flow {
+                    throw IllegalStateException("Simulated session read failure")
+                }
+            }
+
+            return state.asStateFlow()
+        }
 
         override suspend fun saveSession(session: PersistedAuthenticationSession) {
             state.value = session
@@ -150,6 +160,26 @@ class DefaultAuthenticationRepositoryTest {
             assertEquals(
                 PersistedAuthenticationSession(session, NOW),
                 fixture.store.currentSession(),
+            )
+        }
+
+    @Test
+    fun shouldReturnUnknownErrorWhenSessionStoreReadFails() =
+        runTest {
+            val fixture = Fixture()
+
+            fixture.identityProvider.identity.value =
+                IdentityProviderIdentity(USER_ID)
+
+            fixture.store.observeSessionShouldFail = true
+
+            val result = fixture.repository.restoreSession()
+
+            assertEquals(
+                SessionRestorationResult.Failure(
+                    AuthenticationError.UNKNOWN_ERROR,
+                ),
+                result,
             )
         }
 
@@ -772,5 +802,23 @@ class DefaultAuthenticationRepositoryTest {
                 fixture.repository.observeSession().first()
 
             assertEquals(null, observedSession)
+        }
+
+    @Test
+    fun shouldPropagateSessionStoreReadFailureWhenObservingSession() =
+        runTest {
+            val fixture = Fixture()
+
+            fixture.store.observeSessionShouldFail = true
+
+            val result = runCatching {
+                fixture.repository.observeSession().first()
+            }
+
+            assertIs<IllegalStateException>(result.exceptionOrNull())
+            assertEquals(
+                "Simulated session read failure",
+                result.exceptionOrNull()?.message,
+            )
         }
 }
