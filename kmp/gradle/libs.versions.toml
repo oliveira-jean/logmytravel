@@ -15,6 +15,7 @@ sqldelight = "2.4.1"
 junit = "4.13.2"
 androidx-testJunit = "1.2.1"
 kotlinx-serialization = "2.5.0"
+googleServices = "4.6.0"
 
 [libraries]
 androidx-lifecycle-viewmodelCompose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "androidx-lifecycle" }
@@ -49,3 +50,4 @@ kotlinJvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlinMultiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 sqldelight = { id = "app.cash.sqldelight", version.ref = "sqldelight" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlinx-serialization" }
+google-services = { id = "com.google.gms.google-services", version.ref = "googleServices" }
