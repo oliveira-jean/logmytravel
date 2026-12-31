@@ -1,0 +1,29 @@
+# Git
+.git
+.gitignore
+
+# Python
+__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.venv
+venv
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Tests and coverage
+.coverage
+htmlcov
+
+# IDE
+.vscode
+.idea
+
+# Local database data
+data
+postgres_data
