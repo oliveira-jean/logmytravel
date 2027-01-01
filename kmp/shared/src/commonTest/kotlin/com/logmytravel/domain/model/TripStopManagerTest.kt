@@ -136,6 +136,24 @@ class TripStopManagerTest {
     }
 
     @Test
+    fun shouldRenumberStopsAfterRemovingOne() {
+        val result = TripStopManager.removeStop(
+            baseTrip,
+            listOf(stop1, stop2, stop3),
+            stop2.id
+        )
+
+        val stops =
+            assertIs<TripStopManagerResult.Success>(result).stops
+
+        assertEquals(2, stops.size)
+        assertEquals(stop1.id, stops[0].id)
+        assertEquals(1, stops[0].sequence)
+        assertEquals(stop3.id, stops[1].id)
+        assertEquals(2, stops[1].sequence)
+    }
+
+    @Test
     fun shouldRejectRemovingVisitedStop() {
         val visitedStop = stop1.copy(arrivedAt = 2_000L)
 

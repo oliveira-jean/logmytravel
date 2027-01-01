@@ -84,9 +84,15 @@ object TripStopManager {
             return failure(TripStopManagerError.STOP_ALREADY_VISITED)
         }
 
-        return success(
-            currentStops.filterNot { it.id == stopId }
-        )
+        // Remove a parada solicitada.
+        val remainingStops = currentStops.filterNot { it.id == stopId }
+
+        // Renumera as paradas restantes, preservando sua ordem.
+        val renumberedStops = remainingStops.mapIndexed { index, stop ->
+            stop.copy(sequence = index + 1)
+        }
+
+        return success(renumberedStops)
     }
 
     /**
