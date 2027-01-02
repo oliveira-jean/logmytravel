@@ -83,17 +83,41 @@ class TripStopManagerTest {
     }
 
     @Test
-    fun shouldRejectDuplicateSequence() {
-        val duplicate = stop2.copy(sequence = 1)
+    fun shouldAssignNextSequenceWhenAddingStop() {
+        // A sequência recebida será ignorada pelo gerenciador.
+        val newStop = stop2.copy(sequence = 1)
 
         val result = TripStopManager.addStop(
             baseTrip,
             listOf(stop1),
-            duplicate
+            newStop
+        )
+
+        val stops =
+            assertIs<TripStopManagerResult.Success>(result).stops
+
+        assertEquals(2, stops.size)
+        assertEquals(stop1.id, stops[0].id)
+        assertEquals(1, stops[0].sequence)
+        assertEquals(newStop.id, stops[1].id)
+        assertEquals(2, stops[1].sequence)
+    }
+
+    @Test
+    fun shouldRejectAddingStopWhenCurrentSequenceHasGap() {
+        val invalidStops = listOf(
+            stop1,
+            stop2.copy(sequence = 3)
+        )
+
+        val result = TripStopManager.addStop(
+            baseTrip,
+            invalidStops,
+            stop3
         )
 
         assertEquals(
-            TripStopManagerError.DUPLICATE_SEQUENCE,
+            TripStopManagerError.INVALID_STOP_ORDER,
             assertIs<TripStopManagerResult.Failure>(result).error
         )
     }

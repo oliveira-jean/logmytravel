@@ -29,7 +29,12 @@ object TripStopManager {
             return failure(TripStopManagerError.TRIP_NOT_EDITABLE)
         }
 
-        if (!isValidStop(newStop)) {
+        // A sequência é definida pelo gerenciador.
+        val normalizedNewStop = newStop.copy(
+            sequence = currentStops.size + 1
+        )
+
+        if (!isValidStop(normalizedNewStop)) {
             return failure(TripStopManagerError.INVALID_STOP)
         }
 
@@ -43,16 +48,12 @@ object TripStopManager {
             return failure(TripStopManagerError.DUPLICATE_STOP_ID)
         }
 
-        if (currentStops.any { it.sequence == newStop.sequence }) {
-            return failure(TripStopManagerError.DUPLICATE_SEQUENCE)
-        }
-
         if (!areCurrentStopsValid(trip, currentStops)) {
             return failure(TripStopManagerError.INVALID_STOP_ORDER)
         }
 
         return success(
-            currentStops + newStop
+            currentStops + normalizedNewStop
         )
     }
 
@@ -223,6 +224,12 @@ object TripStopManager {
     ): Boolean {
 
         if (stops.map { it.id }.toSet().size != stops.size) {
+            return false
+        }
+        if (stops.withIndex().any { (index, stop) ->
+                stop.sequence != index + 1
+            }
+        ) {
             return false
         }
 
