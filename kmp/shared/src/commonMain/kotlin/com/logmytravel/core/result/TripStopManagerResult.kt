@@ -29,6 +29,8 @@ enum class TripStopManagerError {
     DUPLICATE_STOP_ID,
     DUPLICATE_SEQUENCE,
     STOP_BELONGS_TO_ANOTHER_TRIP,
+    CREATED_AT_IMMUTABLE,
+    INVALID_UPDATED_AT,
 
     // Estado da viagem
     TRIP_NOT_EDITABLE,

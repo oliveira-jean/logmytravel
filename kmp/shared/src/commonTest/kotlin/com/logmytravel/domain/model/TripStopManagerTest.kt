@@ -314,6 +314,83 @@ class TripStopManagerTest {
         )
     }
 
+    @Test
+fun shouldRejectChangingCreatedAtDuringUpdate() {
+    val updatedStop = stop1.copy(
+        createdAt = 500L
+    )
+
+    val result = TripStopManager.updateStop(
+        baseTrip,
+        listOf(stop1),
+        updatedStop
+    )
+
+    assertEquals(
+        TripStopManagerError.CREATED_AT_IMMUTABLE,
+        assertIs<TripStopManagerResult.Failure>(result).error
+    )
+}
+
+@Test
+fun shouldRejectOlderUpdatedAtDuringUpdate() {
+    val existingStop = stop1.copy(
+        updatedAt = 5_000L
+    )
+
+    val updatedStop = existingStop.copy(
+        updatedAt = 4_000L
+    )
+
+    val result = TripStopManager.updateStop(
+        baseTrip,
+        listOf(existingStop),
+        updatedStop
+    )
+
+    assertEquals(
+        TripStopManagerError.INVALID_UPDATED_AT,
+        assertIs<TripStopManagerResult.Failure>(result).error
+    )
+}
+
+@Test
+fun shouldAllowSameUpdatedAtDuringUpdate() {
+    val updatedStop = stop1.copy(
+        location = Location("Novo endereço"),
+        updatedAt = stop1.updatedAt
+    )
+
+    val result = TripStopManager.updateStop(
+        baseTrip,
+        listOf(stop1),
+        updatedStop
+    )
+
+    val stops =
+        assertIs<TripStopManagerResult.Success>(result).stops
+
+    assertEquals(updatedStop, stops.single())
+}
+
+@Test
+fun shouldAllowNewerUpdatedAtDuringUpdate() {
+    val updatedStop = stop1.copy(
+        location = Location("Novo endereço"),
+        updatedAt = stop1.updatedAt + 1_000L
+    )
+
+    val result = TripStopManager.updateStop(
+        baseTrip,
+        listOf(stop1),
+        updatedStop
+    )
+
+    val stops =
+        assertIs<TripStopManagerResult.Success>(result).stops
+
+    assertEquals(updatedStop, stops.single())
+}
     // -----------------------------------------------------
     // TRIP STATE
     // -----------------------------------------------------

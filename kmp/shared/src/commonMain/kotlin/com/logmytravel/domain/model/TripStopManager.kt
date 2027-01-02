@@ -187,9 +187,18 @@ object TripStopManager {
                 TripStopManagerError.STOP_BELONGS_TO_ANOTHER_TRIP
             )
         }
-
         if (updatedStop.sequence != existingStop.sequence) {
             return failure(TripStopManagerError.INVALID_SEQUENCE)
+        }
+
+        // A data original de criação da parada é imutável.
+        if (updatedStop.createdAt != existingStop.createdAt) {
+            return failure(TripStopManagerError.CREATED_AT_IMMUTABLE)
+        }
+
+        // A data de atualização não pode retroceder.
+        if (updatedStop.updatedAt < existingStop.updatedAt) {
+            return failure(TripStopManagerError.INVALID_UPDATED_AT)
         }
 
         val updatedStops = currentStops.toMutableList()
