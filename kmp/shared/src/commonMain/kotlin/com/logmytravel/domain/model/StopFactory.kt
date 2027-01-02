@@ -69,6 +69,69 @@ if (
             errors.add(StopValidationError.INVALID_UPDATED_AT)
         }
 
+        // -----------------------------------------------------
+        // INTEGRIDADE TEMPORAL — RN-06 a RN-09
+        // -----------------------------------------------------
+
+        val arrivedAt = stop.arrivedAt
+        val departedAt = stop.departedAt
+        val createdAt = stop.createdAt
+        val updatedAt = stop.updatedAt
+
+        // RN-06 — Não permite saída sem chegada registrada.
+        if (departedAt != null &&
+            departedAt > 0L &&
+            arrivedAt == null
+        ) {
+            errors.add(
+                StopValidationError.DEPARTURE_WITHOUT_ARRIVAL
+            )
+        }
+
+        // RN-07 — A chegada não pode anteceder a criação.
+        if (arrivedAt != null &&
+            arrivedAt > 0L &&
+            createdAt > 0L &&
+            arrivedAt < createdAt
+        ) {
+            errors.add(
+                StopValidationError.ARRIVAL_BEFORE_CREATION
+            )
+        }
+
+        // RN-08 — A saída não pode anteceder a criação.
+        if (departedAt != null &&
+            departedAt > 0L &&
+            createdAt > 0L &&
+            departedAt < createdAt
+        ) {
+            errors.add(
+                StopValidationError.DEPARTURE_BEFORE_CREATION
+            )
+        }
+
+        // RN-09 — A atualização não pode anteceder a chegada.
+        if (arrivedAt != null &&
+            arrivedAt > 0L &&
+            updatedAt > 0L &&
+            updatedAt < arrivedAt
+        ) {
+            errors.add(
+                StopValidationError.UPDATED_AT_BEFORE_ARRIVAL
+            )
+        }
+
+        // RN-09 — A atualização não pode anteceder a saída.
+        if (departedAt != null &&
+            departedAt > 0L &&
+            updatedAt > 0L &&
+            updatedAt < departedAt
+        ) {
+            errors.add(
+                StopValidationError.UPDATED_AT_BEFORE_DEPARTURE
+            )
+        }
+
         if (errors.isNotEmpty()) {
             return StopCreationResult.Failure(errors.distinct())
         }

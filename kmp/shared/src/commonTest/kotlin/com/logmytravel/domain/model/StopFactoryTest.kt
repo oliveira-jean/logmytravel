@@ -23,7 +23,7 @@ class StopFactoryTest {
         arrivedAt = 1_750_000_000_000,
         departedAt = 1_750_000_360_000,
         createdAt = 1_749_999_000_000,
-        updatedAt = 1_749_999_000_000
+        updatedAt = 1_750_000_360_000
     )
 
     @Test
@@ -128,12 +128,12 @@ class StopFactoryTest {
         val result = StopFactory.create(validStop.copy(departedAt = -1))
 
         assertIs<StopCreationResult.Failure>(result)
-println("Erros retornados: ${result.errors}")
+        println("Erros retornados: ${result.errors}")
 
-assertEquals(
-    listOf(StopValidationError.INVALID_DEPARTURE_TIME),
-    result.errors
-)
+        assertEquals(
+            listOf(StopValidationError.INVALID_DEPARTURE_TIME),
+            result.errors
+        )
     }
 
     @Test
@@ -156,8 +156,10 @@ assertEquals(
     fun shouldRejectUpdatedAtBeforeCreatedAt() {
         val result = StopFactory.create(
             validStop.copy(
-                createdAt = 1_750_000_000_000,
-                updatedAt = 1_749_999_000_000
+                arrivedAt = null,
+                departedAt = null,
+                createdAt = 1_750_000_000_000L,
+                updatedAt = 1_749_999_000_000L
             )
         )
 
@@ -165,6 +167,154 @@ assertEquals(
         assertEquals(
             listOf(StopValidationError.INVALID_UPDATED_AT),
             result.errors
+        )
+    }
+
+    // -----------------------------------------------------
+    // TEMPORAL INTEGRITY — RN-06 a RN-09
+    // -----------------------------------------------------
+
+    @Test
+    fun shouldRejectDepartureWithoutArrival() {
+        val result = StopFactory.create(
+            validStop.copy(arrivedAt = null)
+        )
+
+        assertEquals(
+            listOf(StopValidationError.DEPARTURE_WITHOUT_ARRIVAL),
+            assertIs<StopCreationResult.Failure>(result).errors
+        )
+    }
+
+    @Test
+    fun shouldRejectArrivalBeforeCreation() {
+        val result = StopFactory.create(
+            validStop.copy(
+                arrivedAt = validStop.createdAt - 1L
+            )
+        )
+
+        assertEquals(
+            listOf(StopValidationError.ARRIVAL_BEFORE_CREATION),
+            assertIs<StopCreationResult.Failure>(result).errors
+        )
+    }
+
+    @Test
+    fun shouldRejectDepartureBeforeCreation() {
+        val result = StopFactory.create(
+            validStop.copy(
+                arrivedAt = validStop.createdAt,
+                departedAt = validStop.createdAt - 1L
+            )
+        )
+
+        val errors =
+            assertIs<StopCreationResult.Failure>(result).errors
+
+        assertEquals(
+            setOf(
+                StopValidationError.DEPARTURE_BEFORE_CREATION,
+                StopValidationError.DEPARTURE_BEFORE_ARRIVAL
+            ),
+            errors.toSet()
+        )
+    }
+
+    @Test
+    fun shouldRejectUpdatedAtBeforeArrival() {
+        val result = StopFactory.create(
+            validStop.copy(
+                departedAt = null,
+                updatedAt = validStop.createdAt
+            )
+        )
+
+        assertEquals(
+            listOf(StopValidationError.UPDATED_AT_BEFORE_ARRIVAL),
+            assertIs<StopCreationResult.Failure>(result).errors
+        )
+    }
+
+    @Test
+    fun shouldRejectUpdatedAtBeforeDeparture() {
+        val result = StopFactory.create(
+            validStop.copy(
+                updatedAt = validStop.arrivedAt!!
+            )
+        )
+
+        assertEquals(
+            listOf(StopValidationError.UPDATED_AT_BEFORE_DEPARTURE),
+            assertIs<StopCreationResult.Failure>(result).errors
+        )
+    }
+
+    // -----------------------------------------------------
+    // VALID LIFECYCLE STATES AND TEMPORAL BOUNDARIES
+    // -----------------------------------------------------
+
+    @Test
+    fun shouldAcceptPlannedStop() {
+        val plannedStop = validStop.copy(
+            arrivedAt = null,
+            departedAt = null,
+            updatedAt = validStop.createdAt
+        )
+
+        val result = StopFactory.create(plannedStop)
+
+        assertEquals(
+            plannedStop,
+            assertIs<StopCreationResult.Success>(result).stop
+        )
+    }
+
+    @Test
+    fun shouldAcceptArrivedStop() {
+        val arrivedStop = validStop.copy(
+            departedAt = null,
+            updatedAt = validStop.arrivedAt!!
+        )
+
+        val result = StopFactory.create(arrivedStop)
+
+        assertEquals(
+            arrivedStop,
+            assertIs<StopCreationResult.Success>(result).stop
+        )
+    }
+
+    @Test
+    fun shouldAcceptDepartedStop() {
+        val departedStop = validStop.copy(
+            updatedAt = validStop.departedAt!!
+        )
+
+        val result = StopFactory.create(departedStop)
+
+        assertEquals(
+            departedStop,
+            assertIs<StopCreationResult.Success>(result).stop
+        )
+    }
+
+    @Test
+    fun shouldAcceptEqualTimestamps() {
+        val timestamp = 2_000L
+
+        val stop = validStop.copy(
+            createdAt = timestamp,
+            arrivedAt = timestamp,
+            departedAt = timestamp,
+            updatedAt = timestamp
+        )
+
+        val result = StopFactory.create(stop)
+
+        assertEquals(
+            stop,
+            assertIs<StopCreationResult.Success>(result).stop
         )
     }
 

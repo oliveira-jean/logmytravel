@@ -179,8 +179,10 @@ class TripStopManagerTest {
 
     @Test
     fun shouldRejectRemovingVisitedStop() {
-        val visitedStop = stop1.copy(arrivedAt = 2_000L)
-
+        val visitedStop = stop1.copy(
+            arrivedAt = 2_000L,
+            updatedAt = 2_000L
+        )
         val result = TripStopManager.removeStop(
             baseTrip,
             listOf(visitedStop),
@@ -234,7 +236,10 @@ class TripStopManagerTest {
 
     @Test
     fun shouldRejectReorderingVisitedStop() {
-        val visitedStop = stop1.copy(arrivedAt = 2_000L)
+        val visitedStop = stop1.copy(
+            arrivedAt = 2_000L,
+            updatedAt = 2_000L
+        )
 
         val result = TripStopManager.reorderStops(
             baseTrip,
@@ -286,7 +291,10 @@ class TripStopManagerTest {
 
     @Test
     fun shouldRejectUpdatingVisitedStop() {
-        val visitedStop = stop1.copy(arrivedAt = 2_000L)
+        val visitedStop = stop1.copy(
+            arrivedAt = 2_000L,
+            updatedAt = 2_000L
+        )
 
         val result = TripStopManager.updateStop(
             baseTrip,

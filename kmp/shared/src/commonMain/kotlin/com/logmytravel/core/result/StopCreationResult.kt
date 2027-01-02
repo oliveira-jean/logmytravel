@@ -34,5 +34,16 @@ enum class StopValidationError {
     DEPARTURE_BEFORE_ARRIVAL,
 
     INVALID_CREATED_AT,
-    INVALID_UPDATED_AT
+    INVALID_UPDATED_AT,
+
+    // RN-06 — Integridade do ciclo operacional
+    DEPARTURE_WITHOUT_ARRIVAL,
+
+    // RN-07 e RN-08 — Integridade cronológica
+    ARRIVAL_BEFORE_CREATION,
+    DEPARTURE_BEFORE_CREATION,
+
+    // RN-09 — Integridade da última atualização
+    UPDATED_AT_BEFORE_ARRIVAL,
+    UPDATED_AT_BEFORE_DEPARTURE
 }
